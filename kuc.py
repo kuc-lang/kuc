@@ -2505,7 +2505,7 @@ def _contournement(nom, env):
     v = os.environ.get(env, '')
     if v in ('non', 'off', '0'):
         return False
-    if v in ('opaque', 'int', 'oui', '1'):
+    if v in ('opaque', 'tout', 'int', 'oui', '1'):
         return True
     return CONTOURNEMENTS[nom]
 
@@ -2535,6 +2535,8 @@ class GenerateurOpenCL(GenerateurC):
             return cls._constante_entiere(e[2]) and cls._constante_entiere(e[3])
         if e[0] == 'un' and e[1] == '-':
             return cls._constante_entiere(e[2])
+        if e[0] == 'call' and e[1] in ('MIN', 'MAX', 'ABS'):
+            return all(cls._constante_entiere(x) for x in e[2])
         return False
 
     @staticmethod
@@ -2682,12 +2684,23 @@ class GenerateurOpenCL(GenerateurC):
                 return f"((long)(({lc}) {op} ({rc})))", 'INT'
             if op == '*' and _contournement('cst', 'KUC_CL_CST') and self.res(lt, rt) == 'INT':
                 # Contournement (voir CONTOURNEMENTS) : le compilateur de certains GPU calcule faux un produit
-                # 64 bits quand il voit une valeur connue d'avance (constante, MIN(1000, 1-65535), variable
-                # qui vaut une constante) ou un entier etroit elargi. On rend les deux facteurs opaques
-                # (x * MC_UN, MC_UN vaut 1) : la valeur ne change pas, le compilateur ne peut plus replier.
-                if not (self._constante_entiere(e[2]) and self._constante_entiere(e[3])):
-                    lc = f"({lc} * MC_UN)"
+                # 64 bits quand il voit une valeur connue d'avance (constante) ou un entier etroit elargi.
+                # On rend ce facteur opaque (x * MC_UN, MC_UN vaut 1) : valeur inchangee, plus de repli possible.
+                # KUC_CL_CST=tout (essai) : on masque les DEUX facteurs de tout produit entier.
+                if os.environ.get('KUC_CL_CST') == 'tout':
+                    if not (self._constante_entiere(e[2]) and self._constante_entiere(e[3])):
+                        lc, rc = f"({lc} * MC_UN)", f"({rc} * MC_UN)"
+                elif self._constante_entiere(e[3]) and not self._constante_entiere(e[2]):
                     rc = f"({rc} * MC_UN)"
+                elif self._constante_entiere(e[2]) and not self._constante_entiere(e[3]):
+                    lc = f"({lc} * MC_UN)"
+                else:
+                    # entier etroit (INT32 / UINT8) lu d'un tableau, converti en 64 bits : l'Adreno 506 le
+                    # multiplie parfois comme un 32 bits non signe ; un facteur opaque l'en empeche
+                    if lc.startswith("((long)a_"):
+                        lc = f"({lc} * MC_UN)"
+                    if rc.startswith("((long)a_"):
+                        rc = f"({rc} * MC_UN)"
             return f"(({lc}) {op} ({rc}))", self.res(lt, rt)
 
         if g == 'fcall':

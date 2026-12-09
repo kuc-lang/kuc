@@ -4772,7 +4772,7 @@ def v228_contournement_constantes_opaques_meme_resultat_et_sans_effet_par_defaut
         assert "MC_UN" not in _source_cl(src, 'k')
         os.environ['KUC_CL_CST'] = 'opaque'
         cl = _source_cl(src, 'k')
-        assert cl.count("* MC_UN") >= 6 and "#define MC_UN" in cl and "get_work_dim" in cl, cl
+        assert cl.count("* MC_UN") == 3 and "#define MC_UN" in cl and "get_work_dim" in cl, cl
         exiger_c()
         emu, c = les_deux(src)
         (e, ee, _), (o, eo, _) = _cl(src)
@@ -4782,6 +4782,9 @@ def v228_contournement_constantes_opaques_meme_resultat_et_sans_effet_par_defaut
                 "    o[gid] = ((ABS(gid) * (gid * gid)) * MIN(1000, (1 - 65535)))\nEND\n"
                 "o = ZEROS(8)\nLAUNCH k <<<2, 4>>> (o)\nPRINT o")
         assert "(mc_min_i(1000L, ((1L) - (65535L))) * MC_UN)" in _source_cl(src2, 'k')
+        os.environ['KUC_CL_CST'] = 'tout'                  # mode d'essai : les deux facteurs de chaque produit
+        assert _source_cl(src, 'k').count("* MC_UN") >= 6
+        os.environ['KUC_CL_CST'] = 'opaque'
         emu2, _c2 = les_deux(src2)
         (e2, ee2, _), (o2, eo2, _) = _cl(src2)
         assert ee2 is None and eo2 is None and e2 == o2 == emu2[0], (e2, o2, emu2)
