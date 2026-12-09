@@ -1,0 +1,6 @@
+# Un KERNEL est lance par plusieurs threads en meme temps.
+KERNEL salut()
+    PRINT threadIdx
+END
+
+LAUNCH salut <<<1, 4>>> ()

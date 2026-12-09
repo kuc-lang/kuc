@@ -1,0 +1,21 @@
+# 1) python kuc.py exemples/opencl.kuc                       (l'emulateur verifie tout)
+# 2) python kuc.py --comparer --opencl exemples/opencl.kuc   (le .cl tourne sur ton CPU)
+# 3) python kuc.py --ecrire-opencl exemples/opencl.kuc       (ecrit opencl/somme_carres.cl)
+IMPORT tableaux
+
+KERNEL somme_carres(INT[] v, INT[] total, INT n)
+    SHARED INT tmp[8]
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        tmp[threadIdx] = v[i] * v[i]
+    END
+    SYNC
+    IF threadIdx == 0
+        ATOMIC_ADD total[0], somme_i(tmp, 0, 8)
+    END
+END
+
+v = RANGE(1, 17)
+total = [0]
+LAUNCH somme_carres <<<2, 8>>> (v, total, 16)
+PRINT total

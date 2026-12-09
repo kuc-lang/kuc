@@ -1,0 +1,18 @@
+IMPORT maths
+IMPORT tableaux
+
+PRINT pgcd(84, 36)
+PRINT puissance(3, 4)
+PRINT borner_i(150, 0, 100)
+
+v = [4, 9, 2, 7]
+PRINT somme_i(v, 0, 4)
+PRINT maximum_i(v, 4)
+PRINT compter_i(v, 9, 4)
+
+KERNEL k(INT[] v, INT[] r)
+    r[threadIdx] = borner_i(v[threadIdx], 3, 8) + signe_i(v[threadIdx] - 5)
+END
+r = ZEROS(4)
+LAUNCH k <<<1, 4>>> (v, r)
+PRINT r

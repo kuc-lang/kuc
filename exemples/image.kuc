@@ -1,0 +1,7 @@
+KERNEL eclaircir(UINT8[] pixel, INT gain)
+    pixel[threadIdx] = MIN(pixel[threadIdx] + gain, 255)
+END
+
+pixel = [0, 100, 200, 250]
+LAUNCH eclaircir <<<1, 4>>> (pixel, 30)
+PRINT pixel

@@ -1,0 +1,12 @@
+# SHARED INT tuile[4][4] : 4 lignes, 4 colonnes, partagees par les 16 threads du bloc.
+KERNEL transposer(INT[] a, INT[] b)
+    SHARED INT tuile[4][4]
+    tuile[threadIdx.y][threadIdx.x] = a[threadIdx.y * 4 + threadIdx.x]
+    SYNC
+    b[threadIdx.y * 4 + threadIdx.x] = tuile[threadIdx.x][threadIdx.y]
+END
+
+a = RANGE(16)
+b = ZEROS(16)
+LAUNCH transposer <<<1, (4, 4)>>> (a, b)
+PRINT b

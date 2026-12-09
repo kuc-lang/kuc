@@ -1,0 +1,7 @@
+IMPORT vecteurs
+
+a = [1, 2, 3, 4]
+b = [10, 20, 30, 40]
+c = ZEROS(4)
+LAUNCH add_i <<<1, 4>>> (a, b, c, 4)
+PRINT c
