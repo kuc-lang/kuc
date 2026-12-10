@@ -1,0 +1,51 @@
+# Etape 1 : python kuc.py --sonde-opencl          (que sait faire ton telephone ?)
+# Etape 2 : python kuc.py --opencl-reel appareil_reel.kuc
+# L'emulateur calcule (la reference), puis le MEME kernel tourne en OpenCL sur l'appareil et on
+# compare. S'il n'y a pas d'appareil, le programme le dit et garde le resultat de l'emulateur.
+# Trois kernels : entiers, FLOAT32 (sans fp64), et reduction avec memoire locale + SYNC.
+KERNEL addvec(INT[] a, INT[] b, INT[] c, INT n)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        c[i] = a[i] + b[i]
+    END
+END
+
+KERNEL saxpy32(FLOAT32 alpha, FLOAT32[] x, FLOAT32[] y, INT n)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        y[i] = alpha * x[i] + y[i]
+    END
+END
+
+KERNEL somme_bloc(INT[] entree, INT[] sortie)
+    SHARED INT tmp[8]
+    tmp[threadIdx] = entree[blockIdx * blockDim + threadIdx]
+    SYNC
+    pas = blockDim / 2
+    WHILE pas > 0
+        IF threadIdx < pas
+            tmp[threadIdx] = tmp[threadIdx] + tmp[threadIdx + pas]
+        END
+        SYNC
+        pas = pas / 2
+    END
+    IF threadIdx == 0
+        sortie[blockIdx] = tmp[0]
+    END
+END
+
+a = RANGE(16)
+b = RANGE(100, 116)
+c = ZEROS(16)
+LAUNCH addvec <<<4, 4>>> (a, b, c, 16)
+PRINT c
+
+x = [1.0, 2.0, 3.0, 4.0, 0.1, 0.2]
+y = [10.0, 20.0, 30.0, 40.0, 0.3, 0.4]
+LAUNCH saxpy32 <<<2, 3>>> (FLOAT32(0.5), x, y, 6)
+PRINT y
+
+e = RANGE(1, 17)
+s = ZEROS(2)
+LAUNCH somme_bloc <<<2, 8>>> (e, s)
+PRINT s

@@ -1,0 +1,21 @@
+# Mesure le temps :   python kuc.py gros_tableau.kuc
+# Puis en C :         python kuc.py --c --temps gros_tableau.kuc
+# Pour 300000 cases : change 100000 en 300000 (RANGE, ZEROS, dernier argument du LAUNCH) et 391 en 1172 blocs.
+KERNEL carre(INT[] a, INT[] b, INT n)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        b[i] = a[i] * 2 + 1
+    END
+END
+
+a = RANGE(100000)
+b = ZEROS(100000)
+LAUNCH carre <<<391, 256>>> (a, b, 100000)
+
+s = 0
+i = 0
+WHILE i < LEN(b)
+    s = s + b[i]
+    i = i + 1
+END
+PRINT s

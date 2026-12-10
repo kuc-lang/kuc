@@ -1,0 +1,24 @@
+# 96 threads = 3 warps. Le warp 0 additionne, le warp 1 prend le maximum, le warp 2 ne fait
+# aucun WARP_xxx : les warps ne s'attendent pas entre eux (seul SYNC attend tout le bloc).
+# Essaie : remplace 'warpIdx == 0' par 'laneIdx < 16' -> WARP divergent (le warp n'est pas entier).
+KERNEL k(INT[] v, INT[] r)
+    x = v[threadIdx]
+    y = 0
+    IF warpIdx == 0
+        y = WARP_SUM(x)
+    END
+    IF warpIdx == 1
+        y = WARP_MAX(x)
+    END
+    IF warpIdx == 2
+        y = x
+    END
+    IF laneIdx == 0
+        r[warpIdx] = y
+    END
+END
+
+v = RANGE(96)
+r = ZEROS(3)
+LAUNCH k <<<1, 96>>> (v, r)
+PRINT r

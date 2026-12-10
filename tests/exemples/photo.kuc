@@ -1,0 +1,9 @@
+IMPORT images
+
+p = [0, 60, 128, 200, 255]
+LAUNCH luminosite <<<1, 256>>> (p, 50, 5)
+PRINT p
+LAUNCH inverser <<<1, 256>>> (p, 5)
+PRINT p
+LAUNCH seuil <<<1, 256>>> (p, 128, 5)
+PRINT p

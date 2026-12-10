@@ -1,0 +1,57 @@
+# Un lancer de rayons (raytracer) en entiers : chaque thread est un pixel, lance un rayon depuis la camera
+# et cherche la sphere la plus proche. Les nombres sont en « milliemes » (1000 = 1,0) : pas de FLOAT.
+# La luminosite vient de l'angle entre la surface et la lumiere : le kernel range un chiffre de 0 (ciel) a 9 (tres
+# eclaire), et le programme principal l'affiche avec le caractere correspondant de la rampe " .:-=+*#%@" (CAR).
+# (La racine carree entiere est calculee par la methode de Newton.)
+# Lance avec : python kuc.py exemples/raytracer.kuc
+KERNEL rayons(INT[] sph, INT[] image)
+    px = threadIdx.x
+    py = threadIdx.y
+    dx = (px - 22) * 45
+    dy = (11 - py) * 90
+    dz = 1000
+    meilleur = 1000000000
+    teinte = 0
+    FOR s = 0 UNTIL 2
+        cx = sph[s * 4]
+        cy = sph[s * 4 + 1]
+        cz = sph[s * 4 + 2]
+        r = sph[s * 4 + 3]
+        b = 0 - dx * cx - dy * cy - dz * cz
+        a = dx * dx + dy * dy + dz * dz
+        c = cx * cx + cy * cy + cz * cz - r * r
+        disc = b * b - a * c
+        IF disc >= 0
+            x = disc
+            y = (x + 1) / 2
+            WHILE y < x
+                x = y
+                y = (x + disc / x) / 2
+            END
+            t = (0 - b - x) * 1000 / a
+            IF t > 0 AND t < meilleur
+                meilleur = t
+                nx = (dx * t / 1000 - cx) * 1000 / r
+                ny = (dy * t / 1000 - cy) * 1000 / r
+                nz = (dz * t / 1000 - cz) * 1000 / r
+                lum = (0 - 577 * nx + 577 * ny - 577 * nz) / 1000
+                IF lum < 0
+                    lum = 0
+                END
+                teinte = 1 + lum * 8 / 1000
+            END
+        END
+    END
+    image[py * 44 + px] = teinte
+END
+
+# deux spheres : x, y, z du centre et rayon, en milliemes
+sph = [0, 0, 3000, 1500, 2000, -700, 3300, 500]
+rampe = " .:-=+*#%@"
+image = ZEROS(968)
+LAUNCH rayons <<<1, (44, 22)>>> (sph, image)
+
+FOR ligne = 0 UNTIL 22
+    d = ligne * 44
+    PRINT CAR(rampe, image[d]); CAR(rampe, image[d + 1]); CAR(rampe, image[d + 2]); CAR(rampe, image[d + 3]); CAR(rampe, image[d + 4]); CAR(rampe, image[d + 5]); CAR(rampe, image[d + 6]); CAR(rampe, image[d + 7]); CAR(rampe, image[d + 8]); CAR(rampe, image[d + 9]); CAR(rampe, image[d + 10]); CAR(rampe, image[d + 11]); CAR(rampe, image[d + 12]); CAR(rampe, image[d + 13]); CAR(rampe, image[d + 14]); CAR(rampe, image[d + 15]); CAR(rampe, image[d + 16]); CAR(rampe, image[d + 17]); CAR(rampe, image[d + 18]); CAR(rampe, image[d + 19]); CAR(rampe, image[d + 20]); CAR(rampe, image[d + 21]); CAR(rampe, image[d + 22]); CAR(rampe, image[d + 23]); CAR(rampe, image[d + 24]); CAR(rampe, image[d + 25]); CAR(rampe, image[d + 26]); CAR(rampe, image[d + 27]); CAR(rampe, image[d + 28]); CAR(rampe, image[d + 29]); CAR(rampe, image[d + 30]); CAR(rampe, image[d + 31]); CAR(rampe, image[d + 32]); CAR(rampe, image[d + 33]); CAR(rampe, image[d + 34]); CAR(rampe, image[d + 35]); CAR(rampe, image[d + 36]); CAR(rampe, image[d + 37]); CAR(rampe, image[d + 38]); CAR(rampe, image[d + 39]); CAR(rampe, image[d + 40]); CAR(rampe, image[d + 41]); CAR(rampe, image[d + 42]); CAR(rampe, image[d + 43])
+END

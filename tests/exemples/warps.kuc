@@ -1,0 +1,7 @@
+KERNEL k(INT[] r)
+    r[threadIdx] = warpIdx * 100 + laneIdx
+END
+
+r = ZEROS(40)
+LAUNCH k <<<1, 40>>> (r)
+PRINT r

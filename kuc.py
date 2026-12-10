@@ -25,6 +25,14 @@ POUR APPRENDRE (dans le dossier docs/ du depot)
     TUTORIEL.md (10 minutes), TUTORIEL_2.md (ATOMIC, SYNC, SHARED, warps, grilles 2D), BIBLIOTHEQUE.md (les IMPORT),
     GLOSSAIRE.md (chaque mot), GUIDE_KUC.md (tout le langage)
 
+NOUVEAUTES v2.30 (GPU de telephone : l'Adreno 506 calcule maintenant juste)
+    L'auto-test essaie plusieurs facons de refaire les produits et decalages 64 bits ; sur l'Adreno 506 d'un Huawei, la
+    variante « mem » donne exactement les memes resultats que l'emulateur (3 cas qui divergeaient ; 2 series de 300
+    programmes de fuzz, environ 170 lances chacune, sans divergence). KUC_CL_MUL=mem|sur|signe|vect force une variante ; KUC_AUTO_TEST=voir affiche le verdict de chaque essai.
+    Nouveaux exemples : mandelbrot (l'ensemble de Mandelbrot en entiers) et raytracer (lancer de rayons, deux spheres).
+    CAR(" .:-=+*#%@", i) : le i-eme caractere d'un texte, pour dessiner en ASCII dans un PRINT ; rampe = "..." range un texte
+    dans une variable du programme principal.
+
 NOUVEAUTES v2.29 (BREAK, CONTINUE, quatre exemples, produit 64 bits sur pour les GPU qui se trompent)
     BREAK sort de la boucle (WHILE ou FOR) la plus proche ; CONTINUE saute le reste du tour. Dans un FOR, apres BREAK la
     variable garde sa valeur ; apres CONTINUE le pas est fait. Hors d'une boucle : message clair. Emulateur, C et OpenCL
@@ -344,7 +352,7 @@ import tempfile
 import time
 from pprint import pprint
 
-VERSION = "2.29"
+VERSION = "2.30"
 PRAGMAS_CONNUS = ('unsafe',)
 ATOMIQUES = ('ATOMIC_ADD', 'ATOMIC_MIN', 'ATOMIC_MAX')
 # Fonctions de warp : x = WARP_SUM(v). Nom -> nombre d'arguments. Une operation de warp est une
@@ -950,6 +958,11 @@ class Parser:
                     raise self.erreur(f"{op} ne se combine pas dans une expression : ecris "
                                       f"d'abord x = {op}(...), puis utilise x", suivant)
                 return ('warp', nom, op, args, self.pos(optok))
+            if self.peek()[0] == 'TEXTE' and cible[0] == 'var':     # rampe = " .:-=+*#%@" (programme principal)
+                valeur = self.expr_texte()
+                if self.peek()[0] != 'EOF' and self.peek()[2] == self.tokens[self.i - 1][2]:
+                    raise self.erreur("un texte se range seul dans une variable", self.peek())
+                return ('assign', cible, valeur, pos)
             valeur = self.expr()
             return ('assign', cible, valeur, pos)
 
@@ -1110,7 +1123,8 @@ class Parser:
             if self.accepter('('):
                 args = []
                 if not self.est(')'):
-                    args.append(self.expr())
+                    # CAR(" .:#", i) : le premier argument peut etre un texte entre guillemets
+                    args.append(self.expr_texte() if t[1] == 'CAR' else self.expr())
                     while self.accepter(','):
                         args.append(self.expr())
                 self.attendre(')')
@@ -1148,7 +1162,7 @@ class Parser:
 # est arrondie en simple precision.
 TYPES_SCALAIRES = ('INT', 'FLOAT', 'INT32', 'UINT8', 'FLOAT32')
 FONC_TYPES = ('INT', 'FLOAT', 'FLOAT32')      # types permis pour une FUNC (parametres et resultat)
-NOMS_RESERVES = ('ABS', 'SQRT', 'MIN', 'MAX', 'LEN', 'ZEROS', 'RANGE')
+NOMS_RESERVES = ('ABS', 'SQRT', 'MIN', 'MAX', 'LEN', 'ZEROS', 'RANGE', 'CAR')
 # type -> (type C, code array.array, octets)
 STOCKAGE = {'INT': ('int64_t', 'q', 8), 'FLOAT': ('double', 'd', 8),
             'INT32': ('int32_t', 'i', 4), 'UINT8': ('uint8_t', 'B', 1),
@@ -1364,6 +1378,9 @@ class VerificateurTypes:
         if genre == 'assign':
             _, cible, expr, _p = s
             t, e2 = self.expr(expr, pos)
+            if t == 'STR':
+                raise self.err("un texte (entre guillemets) se range dans une variable du programme principal, "
+                               "pas dans un kernel : le kernel calcule des nombres", pos)
             if t.endswith('[]'):
                 raise self.err("on ne peut pas copier un tableau dans une variable", pos)
             if cible[0] == 'var':
@@ -1594,6 +1611,9 @@ class VerificateurTypes:
             if len(args) != n:
                 raise self.err(f"{nom} attend {n} argument(s), {len(args)} recu(s)", pos)
 
+        if nom == 'CAR':
+            raise self.err("CAR(texte, i) ne s'utilise que dans le programme principal (par exemple dans un PRINT), "
+                           "pas dans un kernel : le kernel calcule des nombres, c'est l'hote qui les affiche", pos)
         if nom == 'LEN':
             exiger(1)
             if not tous[0][0].endswith('[]'):
@@ -2516,6 +2536,10 @@ static inline long mc_shr(long a, long b) {
 }'''
 
 
+# Ordre d'essai de l'auto-test : « mem » en premier (mesure : seule variante juste sur Adreno 506, Huawei, 10 dec. 2026)
+MUL_ORDRE = ('mem', 'sur', 'signe', 'vect')
+
+
 def prelude_mul(variante):
     return MUL_VARIANTES[variante] + "\n" + MUL_CORPS
 
@@ -2528,7 +2552,7 @@ def _mul_mode():
     if v in MUL_VARIANTES:
         return v
     if v in ('oui', '1', 'tout', 'int', 'opaque'):
-        return 'sur'
+        return MUL_ORDRE[0]
     return CONTOURNEMENTS['mul'] or None
 OCL_PRELUDE_W = r'''#define MC_WARP 32
 #define MC_BLOC_MAX 1024     /* taille maximale d'un bloc pour les WARP_xxx (memoire locale) */
@@ -5692,6 +5716,14 @@ class Interprete:
                 return list(range(args[0]))
             exiger(2)
             return list(range(args[0], args[1]))
+        if nom == 'CAR':              # CAR(" .:-=+*#%@", i) : le i-eme caractere d'un texte (a partir de 0)
+            exiger(2)
+            if not isinstance(args[0], str) or isinstance(args[1], (str, list)) or not isinstance(args[1], int):
+                raise ErreurKuc("CAR attend un texte puis un entier : CAR(\" .:#\", 2)")
+            if not 0 <= args[1] < len(args[0]):
+                raise ErreurKuc(f"CAR : l'indice {args[1]} est hors du texte (il a {len(args[0])} caracteres, de 0 a "
+                                f"{len(args[0]) - 1})")
+            return args[0][args[1]]
         if nom == 'LEN':
             exiger(1)
             if not isinstance(args[0], list):
@@ -6019,7 +6051,7 @@ class HoteOpenCL:
         # 3) en dernier recours : produit et decalages 64 bits refaits en morceaux de 32 bits (KUC_CL_MUL=...),
         #    avec plusieurs facons de couper un long en deux (voir MUL_VARIANTES) ; on garde la premiere qui passe tout.
         combos = [(False, True, False), (True, False, False), (True, True, False)]
-        for variante in MUL_VARIANTES:
+        for variante in MUL_ORDRE:
             combos += [(False, False, variante), (False, True, variante)]
         for cst, ids, mul in combos:
             r2 = essai(cst, ids, mul)
@@ -7364,6 +7396,65 @@ LAUNCH mandelbrot <<<1, (30, 12)>>> (image)
 FOR ligne = 0 UNTIL 12
     d = ligne * 30
     PRINT image[d]; " "; image[d + 1]; " "; image[d + 2]; " "; image[d + 3]; " "; image[d + 4]; " "; image[d + 5]; " "; image[d + 6]; " "; image[d + 7]; " "; image[d + 8]; " "; image[d + 9]; " "; image[d + 10]; " "; image[d + 11]; " "; image[d + 12]; " "; image[d + 13]; " "; image[d + 14]; " "; image[d + 15]; " "; image[d + 16]; " "; image[d + 17]; " "; image[d + 18]; " "; image[d + 19]; " "; image[d + 20]; " "; image[d + 21]; " "; image[d + 22]; " "; image[d + 23]; " "; image[d + 24]; " "; image[d + 25]; " "; image[d + 26]; " "; image[d + 27]; " "; image[d + 28]; " "; image[d + 29]
+END
+"""),
+    'raytracer': ("un lancer de rayons (raytracer) : deux spheres eclairees, un thread par pixel, dessinees en ASCII", """\
+# Un lancer de rayons (raytracer) en entiers : chaque thread est un pixel, lance un rayon depuis la camera
+# et cherche la sphere la plus proche. Les nombres sont en « milliemes » (1000 = 1,0) : pas de FLOAT.
+# La luminosite vient de l'angle entre la surface et la lumiere : le kernel range un chiffre de 0 (ciel) a 9 (tres
+# eclaire), et le programme principal l'affiche avec le caractere correspondant de la rampe " .:-=+*#%@" (CAR).
+# (La racine carree entiere est calculee par la methode de Newton.)
+# Lance avec : python kuc.py exemples/raytracer.kuc
+KERNEL rayons(INT[] sph, INT[] image)
+    px = threadIdx.x
+    py = threadIdx.y
+    dx = (px - 22) * 45
+    dy = (11 - py) * 90
+    dz = 1000
+    meilleur = 1000000000
+    teinte = 0
+    FOR s = 0 UNTIL 2
+        cx = sph[s * 4]
+        cy = sph[s * 4 + 1]
+        cz = sph[s * 4 + 2]
+        r = sph[s * 4 + 3]
+        b = 0 - dx * cx - dy * cy - dz * cz
+        a = dx * dx + dy * dy + dz * dz
+        c = cx * cx + cy * cy + cz * cz - r * r
+        disc = b * b - a * c
+        IF disc >= 0
+            x = disc
+            y = (x + 1) / 2
+            WHILE y < x
+                x = y
+                y = (x + disc / x) / 2
+            END
+            t = (0 - b - x) * 1000 / a
+            IF t > 0 AND t < meilleur
+                meilleur = t
+                nx = (dx * t / 1000 - cx) * 1000 / r
+                ny = (dy * t / 1000 - cy) * 1000 / r
+                nz = (dz * t / 1000 - cz) * 1000 / r
+                lum = (0 - 577 * nx + 577 * ny - 577 * nz) / 1000
+                IF lum < 0
+                    lum = 0
+                END
+                teinte = 1 + lum * 8 / 1000
+            END
+        END
+    END
+    image[py * 44 + px] = teinte
+END
+
+# deux spheres : x, y, z du centre et rayon, en milliemes
+sph = [0, 0, 3000, 1500, 2000, -700, 3300, 500]
+rampe = " .:-=+*#%@"
+image = ZEROS(968)
+LAUNCH rayons <<<1, (44, 22)>>> (sph, image)
+
+FOR ligne = 0 UNTIL 22
+    d = ligne * 44
+    PRINT CAR(rampe, image[d]); CAR(rampe, image[d + 1]); CAR(rampe, image[d + 2]); CAR(rampe, image[d + 3]); CAR(rampe, image[d + 4]); CAR(rampe, image[d + 5]); CAR(rampe, image[d + 6]); CAR(rampe, image[d + 7]); CAR(rampe, image[d + 8]); CAR(rampe, image[d + 9]); CAR(rampe, image[d + 10]); CAR(rampe, image[d + 11]); CAR(rampe, image[d + 12]); CAR(rampe, image[d + 13]); CAR(rampe, image[d + 14]); CAR(rampe, image[d + 15]); CAR(rampe, image[d + 16]); CAR(rampe, image[d + 17]); CAR(rampe, image[d + 18]); CAR(rampe, image[d + 19]); CAR(rampe, image[d + 20]); CAR(rampe, image[d + 21]); CAR(rampe, image[d + 22]); CAR(rampe, image[d + 23]); CAR(rampe, image[d + 24]); CAR(rampe, image[d + 25]); CAR(rampe, image[d + 26]); CAR(rampe, image[d + 27]); CAR(rampe, image[d + 28]); CAR(rampe, image[d + 29]); CAR(rampe, image[d + 30]); CAR(rampe, image[d + 31]); CAR(rampe, image[d + 32]); CAR(rampe, image[d + 33]); CAR(rampe, image[d + 34]); CAR(rampe, image[d + 35]); CAR(rampe, image[d + 36]); CAR(rampe, image[d + 37]); CAR(rampe, image[d + 38]); CAR(rampe, image[d + 39]); CAR(rampe, image[d + 40]); CAR(rampe, image[d + 41]); CAR(rampe, image[d + 42]); CAR(rampe, image[d + 43])
 END
 """),
 }

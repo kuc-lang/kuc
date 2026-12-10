@@ -3,6 +3,12 @@
 Les décisions et les mesures de chaque version sont consignées par l'auteur dans un Document Maître (DM) ; les points importants sont repris ici.
 Les versions 1 à 2.21 s'appelaient `mini_cuda.py` (API : `kuda.py`, extension `.kuda`) ; le projet s'appelle KuC depuis la 2.22.
 
+## 2.30 — GPU de téléphone : Adreno 506 juste
+- Le calcul 64 bits « sûr » existe en quatre variantes qui diffèrent par la façon de couper un `long` en deux moitiés de 32 bits : `mem`, `sur`, `signe`, `vect`. L'auto-test les essaie l'une après l'autre (avec les numéros de thread lus en `int` ou non) et garde la première qui réussit les sept cas de la sonde (dont un produit de décalage). `KUC_CL_MUL=mem|sur|signe|vect|non` force un choix ; `KUC_AUTO_TEST=voir` affiche le verdict de chaque essai (`voir+` ajoute les valeurs brutes).
+- Mesuré sur un Adreno 506 (un seul appareil) : seule `mem` réussit ; les trois cas qui divergeaient (`diag_p118`, `diag_p120`, `diag_p136`) donnent exactement le résultat de l'émulateur, et deux séries de 300 programmes de fuzz (graines 10 et 12, `reel-limite`) n'ont aucune divergence. D'autres GPU peuvent se comporter autrement : l'auto-test et `--opencl-reel` restent la référence.
+- `CAR(" .:-=+*#%@", i)` donne le i-ème caractère d'un texte (premier = 0) : on dessine en ASCII dans un `PRINT` du programme principal. Un texte peut maintenant se ranger dans une variable (`rampe = " .:-=+*#%@"`) ; ni `CAR` ni les textes ne s'utilisent dans un kernel (message clair). `CAR` devient un mot réservé.
+- Deux exemples de plus (24 au total) : `mandelbrot` (ensemble de Mandelbrot en entiers, un thread par point) et `raytracer` (lancer de rayons : deux sphères éclairées, un thread par pixel, tout en entiers).
+
 ## 2.29 — BREAK, CONTINUE, exemples
 - `BREAK` (sortir de la boucle) et `CONTINUE` (passer au tour suivant) dans `WHILE` et `FOR`. Ils agissent sur la boucle la plus proche ; dans un `FOR`, `CONTINUE` fait quand même le pas (`i = i + 1`), `BREAK` non. Hors d'une boucle : message clair. Identiques dans l'émulateur, en C et en OpenCL (le programme est traduit à la lecture en instructions déjà connues : aucun changement dans les générateurs).
 - `python kuc.py --exemples` écrit 23 exemples : quatre nouveaux, `vie` (jeu de la vie), `table` (table de multiplication), `premiers` (nombres premiers) et `collatz`, plus `mandelbrot` (l'ensemble de Mandelbrot en entiers, un thread par point).

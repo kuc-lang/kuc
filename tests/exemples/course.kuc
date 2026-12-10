@@ -1,0 +1,8 @@
+# Le detecteur de courses doit protester. Corrige en ecrivant dans sortie[threadIdx].
+KERNEL gagnant(INT[] sortie)
+    sortie[0] = threadIdx
+END
+
+s = [0, 0, 0, 0]
+LAUNCH gagnant <<<1, 4>>> (s)
+PRINT s

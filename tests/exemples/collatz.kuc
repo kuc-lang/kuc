@@ -1,0 +1,24 @@
+# La suite de Collatz : si n est pair on le divise par 2, sinon on calcule 3 n + 1.
+# On s'arrete quand on arrive a 1. Combien de pas pour chaque nombre de 1 a 16 ?
+# (Personne ne sait prouver que tous les nombres arrivent a 1 : essaie d'autres valeurs !)
+KERNEL pas(INT[] p)
+    n = threadIdx.x + 1
+    compte = 0
+    WHILE 1 == 1
+        IF n == 1
+            BREAK
+        END
+        IF n % 2 == 0
+            n = n / 2
+        ELSE
+            n = 3 * n + 1
+        END
+        compte = compte + 1
+    END
+    p[threadIdx.x] = compte
+END
+
+p = ZEROS(16)
+LAUNCH pas <<<1, 16>>> (p)
+PRINT "pas pour 1, 2, 3 ... 16 :"
+PRINT p

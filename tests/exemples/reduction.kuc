@@ -1,0 +1,21 @@
+KERNEL somme_bloc(INT[] entree, INT[] sortie)
+    SHARED INT tmp[8]
+    tmp[threadIdx] = entree[blockIdx * blockDim + threadIdx]
+    SYNC
+    pas = blockDim / 2
+    WHILE pas > 0
+        IF threadIdx < pas
+            tmp[threadIdx] = tmp[threadIdx] + tmp[threadIdx + pas]
+        END
+        SYNC
+        pas = pas / 2
+    END
+    IF threadIdx == 0
+        sortie[blockIdx] = tmp[0]
+    END
+END
+
+e = RANGE(1, 17)
+s = ZEROS(2)
+LAUNCH somme_bloc <<<2, 8>>> (e, s)
+PRINT s

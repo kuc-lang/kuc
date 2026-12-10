@@ -1,0 +1,66 @@
+# Le jeu de la vie : une case est vivante (1) ou morte (0).
+# A chaque tour, chaque case regarde ses 8 voisines (un thread par case) :
+#   - une case vivante reste vivante avec 2 ou 3 voisines vivantes, sinon elle meurt ;
+#   - une case morte devient vivante avec exactement 3 voisines vivantes.
+# Ici, un " planeur " avance dans une grille de 6 x 6 (4 images : g0, g1, g2, g3). CONTINUE saute les voisines qui n'existent pas.
+KERNEL etape(INT[] a, INT[] b)
+    x = threadIdx.x
+    y = threadIdx.y
+    vivantes = 0
+    FOR dy = 0 - 1 UNTIL 2
+        FOR dx = 0 - 1 UNTIL 2
+            IF dx == 0 AND dy == 0
+                CONTINUE
+            END
+            nx = x + dx
+            ny = y + dy
+            IF nx < 0 OR nx > 5 OR ny < 0 OR ny > 5
+                CONTINUE
+            END
+            vivantes = vivantes + a[ny * 6 + nx]
+        END
+    END
+    moi = a[y * 6 + x]
+    IF moi == 1 AND (vivantes == 2 OR vivantes == 3)
+        b[y * 6 + x] = 1
+    ELSE IF moi == 0 AND vivantes == 3
+        b[y * 6 + x] = 1
+    ELSE
+        b[y * 6 + x] = 0
+    END
+END
+
+g0 = ZEROS(36)
+g1 = ZEROS(36)
+g2 = ZEROS(36)
+g3 = ZEROS(36)
+g0[1] = 1
+g0[8] = 1
+g0[12] = 1
+g0[13] = 1
+g0[14] = 1
+
+LAUNCH etape <<<1, (6, 6)>>> (g0, g1)
+LAUNCH etape <<<1, (6, 6)>>> (g1, g2)
+LAUNCH etape <<<1, (6, 6)>>> (g2, g3)
+
+PRINT "image 0"
+FOR r = 0 UNTIL 6
+    d = r * 6
+    PRINT g0[d]; g0[d + 1]; g0[d + 2]; g0[d + 3]; g0[d + 4]; g0[d + 5]
+END
+PRINT "image 1"
+FOR r = 0 UNTIL 6
+    d = r * 6
+    PRINT g1[d]; g1[d + 1]; g1[d + 2]; g1[d + 3]; g1[d + 4]; g1[d + 5]
+END
+PRINT "image 2"
+FOR r = 0 UNTIL 6
+    d = r * 6
+    PRINT g2[d]; g2[d + 1]; g2[d + 2]; g2[d + 3]; g2[d + 4]; g2[d + 5]
+END
+PRINT "image 3"
+FOR r = 0 UNTIL 6
+    d = r * 6
+    PRINT g3[d]; g3[d + 1]; g3[d + 2]; g3[d + 3]; g3[d + 4]; g3[d + 5]
+END

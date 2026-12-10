@@ -362,7 +362,7 @@ def cli_demos_et_options():
         assert mc.main([]) == 0
         assert mc.main(['--bidon']) == 2
         assert mc.main(['--version']) == 0
-    assert mc.VERSION == "2.29"
+    assert mc.VERSION == "2.30"
 
 
 # ----------------------------------------------------------------------
@@ -1201,7 +1201,7 @@ def c_fuzz_court_emulateur_contre_c():
 
 @test
 def version_et_options_2_5():
-    assert mc.VERSION == "2.29"
+    assert mc.VERSION == "2.30"
     for o in ('--c', '--omp', '--comparer', '--ecrire-c', '--temps'):
         assert o in mc.OPTIONS_CONNUES, o
     assert len(mc.DEMOS) == 38
@@ -2067,6 +2067,7 @@ def cli_exemples_et_bibliotheque():
             attendus['table'] = "6\t12\t18\t24\t30\t36"
             attendus['premiers'] = "37"
             attendus['collatz'] = "[0, 1, 7, 2, 5, 8, 16, 3, 19, 6, 14, 9, 9, 17, 17, 4]"
+            attendus['raytracer'] = '                  %%%###***                 '
             attendus['mandelbrot'] = "1 1 1 1 1 1 1 2 2 2 2 3 3 3 3 3 3 3 3 3 3 3 2 2 2 2 2 2 2 2"
             assert set(mc.EXEMPLES) == set(attendus) | {'bonjour', 'course'}
             for nom in mc.EXEMPLES:
@@ -2587,7 +2588,7 @@ def opencl_ecrire_fichiers_et_cli():
                 assert mc.main(['--ecrire-opencl', 'p.kuc']) == 0
             assert "opencl/somme_carres.cl" in tampon.getvalue().replace('\\', '/'), tampon.getvalue()
             texte = open(os.path.join('opencl', 'somme_carres.cl')).read()
-            assert texte.startswith("/* Genere par kuc 2.29") and "__kernel void somme_carres(" in texte
+            assert texte.startswith("/* Genere par kuc 2.30") and "__kernel void somme_carres(" in texte
             assert "f_somme_i_l(" in texte and "atom_add(" in texte
             r = _clang_cl(texte)
             assert r in (None, ''), r
@@ -4970,7 +4971,7 @@ def v229_depot_logo_securite_modeles_et_bien_demarrer():
         _fichier_depot(*morceaux)
     readme = _lire('README.md')
     assert "docs/logo/kuc_logo_principal.png" in readme and "BIEN_DEMARRER.md" in readme
-    assert "Adreno 506" in readme and "pas encore résolu" in readme       # phrase honnete sur les GPU
+    assert "Adreno 506" in readme and "pas encore résolu" not in readme and "un seul téléphone" in readme       # phrase honnete sur les GPU
     bd = open(_fichier_depot("docs", "BIEN_DEMARRER.md"), encoding='utf-8').read()
     for mot in ("python tests/test_kuc.py", "git commit -s", "python -I", "Rapport GPU"):
         assert mot in bd, mot
@@ -5058,7 +5059,7 @@ def v229_sonde_de_l_auto_test_est_juste_sur_un_appareil_sain_dans_tous_les_modes
     try:
         mc.HoteOpenCL.lancer = faux_lancer
         os.environ['KUC_AUTO_TEST'] = 'oui'
-        for corrompre_, attendu in ((False, (False, False, False)), (True, (False, False, 'sur'))):
+        for corrompre_, attendu in ((False, (False, False, False)), (True, (False, False, 'mem'))):
             corrompre = [corrompre_]
             sources.clear()
             mc.CONTOURNEMENTS.update(cst=False, ids=False, mul=False, fiable=True)
@@ -5071,8 +5072,8 @@ def v229_sonde_de_l_auto_test_est_juste_sur_un_appareil_sain_dans_tous_les_modes
         assert "mc_shl(a1, 9)" in sources[-1] and "mc_mul((~(g ^ g))" in sources[-1]   # le cas p136 est dans la sonde
         # chaque facon de couper un long en deux donne un programme qui compile et des produits exacts (simulateur) :
         # on « casse » les precedentes et la sonde doit retenir celle-ci
-        for k, variante in enumerate(mc.MUL_VARIANTES):
-            rejetees[:] = [mc.prelude_mul(v) for v in list(mc.MUL_VARIANTES)[:k]]
+        for k, variante in enumerate(mc.MUL_ORDRE):
+            rejetees[:] = [mc.prelude_mul(v) for v in list(mc.MUL_ORDRE)[:k]]
             corrompre[0] = True
             mc.CONTOURNEMENTS.update(cst=False, ids=False, mul=False, fiable=True)
             h = mc.HoteOpenCL.__new__(mc.HoteOpenCL)
@@ -5089,5 +5090,29 @@ def v229_sonde_de_l_auto_test_est_juste_sur_un_appareil_sain_dans_tous_les_modes
             os.environ['KUC_AUTO_TEST'] = env_avant
 
 
+@test
+def v230_car_donne_un_caractere_d_un_texte():
+    sortie = lancer('rampe = " .:-=+*#%@"\nx = 3\nPRINT CAR(rampe, x); CAR(".:#", 2); CAR("ab", 0)\nPRINT CAR(rampe, 9), "fin"')
+    assert sortie == ["-#a", "@ fin"], sortie
+    assert "hors du texte" in erreur('PRINT CAR("ab", 5)').message
+    assert "CAR attend un texte" in erreur('PRINT CAR(3, 1)').message
+    assert "pas dans un kernel" in erreur('KERNEL k(INT[] a)\n  a[0] = CAR("ab", 0)\nEND').message
+    assert "pas dans un kernel" in erreur('KERNEL k(INT[] a)\n  m = "abc"\n  a[0] = 1\nEND').message
+
+
+@test
+def v230_ordre_des_variantes_et_documents_parlent_de_l_adreno():
+    assert set(mc.MUL_ORDRE) == set(mc.MUL_VARIANTES) and mc.MUL_ORDRE[0] == 'mem'
+    for nom in ('CHANGELOG.md', 'README.md'):
+        for base in ('.', '..'):
+            chemin = os.path.join(base, nom)
+            if os.path.exists(chemin):
+                texte = open(chemin, encoding='utf-8').read()
+                assert ('2.30' in texte) and ('mem' in texte or nom == 'README.md')
+                assert "pas encore résolu" not in texte
+                break
+
+
 if __name__ == '__main__':
     sys.exit(principal())
+

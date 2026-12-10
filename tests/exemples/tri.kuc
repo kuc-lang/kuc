@@ -1,0 +1,12 @@
+IMPORT tri
+IMPORT statistiques
+
+v = [9, 3, 7, 1, 8, 2, 6, 4, 5, 0]
+LAUNCH tri_i <<<1, 8>>> (v, 10)
+PRINT v
+PRINT est_trie_i(v, 10)
+PRINT moyenne_i(v, 10)
+
+notes = [12.0, 15.0, 9.0, 18.0]
+PRINT moyenne_f(notes, 4)
+PRINT ecart_type_f(notes, 4)

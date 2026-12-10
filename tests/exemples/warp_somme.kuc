@@ -1,0 +1,18 @@
+# Chaque warp additionne ses 32 valeurs en UNE ligne ; le thread 0 additionne les 2 resultats.
+# (WARP_SUM est une barriere pour son warp : toutes ses 32 voies doivent y passer.)
+KERNEL somme_warps(INT[] v, INT[] total)
+    SHARED INT parts[2]
+    s = WARP_SUM(v[threadIdx])
+    IF laneIdx == 0
+        parts[warpIdx] = s
+    END
+    SYNC
+    IF threadIdx == 0
+        total[0] = parts[0] + parts[1]
+    END
+END
+
+v = RANGE(1, 65)
+total = [0]
+LAUNCH somme_warps <<<1, 64>>> (v, total)
+PRINT total

@@ -1,0 +1,16 @@
+# FLOAT32 = simple precision, comme sur un GPU : chaque operation est arrondie a 32 bits.
+# Teste :        python kuc.py float32_gpu.kuc
+# Le .cl :       python kuc.py --ecrire-opencl float32_gpu.kuc   (puis ouvre opencl/saxpy32.cl :
+#                du vrai "float", aucune ligne cl_khr_fp64)
+# Verifie :      python kuc.py --comparer --opencl float32_gpu.kuc
+KERNEL saxpy32(FLOAT32 alpha, FLOAT32[] x, FLOAT32[] y, INT n)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        y[i] = alpha * x[i] + y[i]
+    END
+END
+
+x = [1.0, 2.0, 3.0, 4.0, 0.1, 0.2]
+y = [10.0, 20.0, 30.0, 40.0, 0.3, 0.4]
+LAUNCH saxpy32 <<<2, 3>>> (FLOAT32(0.5), x, y, 6)
+PRINT y

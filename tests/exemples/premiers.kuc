@@ -1,0 +1,25 @@
+# Quels nombres de 2 a 40 sont premiers ? Un thread teste un nombre.
+# BREAK : des qu'un diviseur est trouve, le thread arrete de chercher.
+KERNEL est_premier(INT[] ok)
+    n = threadIdx.x + 2
+    premier = 1
+    d = 2
+    WHILE d * d <= n
+        IF n % d == 0
+            premier = 0
+            BREAK
+        END
+        d = d + 1
+    END
+    ok[threadIdx.x] = premier
+END
+
+ok = ZEROS(39)
+LAUNCH est_premier <<<1, 39>>> (ok)
+
+PRINT "Les nombres premiers de 2 a 40 :"
+FOR i = 0 UNTIL 39
+    IF ok[i] == 1
+        PRINT i + 2
+    END
+END
