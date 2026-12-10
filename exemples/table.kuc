@@ -1,0 +1,15 @@
+# Une table de multiplication : un thread par case (ligne y, colonne x).
+# Grille 2D : l'indice dans le tableau est  y * largeur + x.
+KERNEL table(INT[] t)
+    x = threadIdx.x
+    y = threadIdx.y
+    t[y * 6 + x] = (x + 1) * (y + 1)
+END
+
+t = ZEROS(36)
+LAUNCH table <<<1, (6, 6)>>> (t)
+
+FOR ligne = 0 UNTIL 6
+    d = ligne * 6
+    PRINT t[d]; "	"; t[d + 1]; "	"; t[d + 2]; "	"; t[d + 3]; "	"; t[d + 4]; "	"; t[d + 5]
+END

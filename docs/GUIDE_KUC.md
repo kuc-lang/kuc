@@ -1,4 +1,4 @@
-# GUIDE KuC (v2.28) — les commandes et comment s'en servir
+# GUIDE KuC (v2.29) — les commandes et comment s'en servir
 
 > **KuC** = *Kernel Unified Compiler*. Jusqu'à la v2.21 le projet s'appelait « mini_cuda » (fichier `mini_cuda.py`, API `kuda.py`, programmes `.kuda`). Il s'appelle maintenant **KuC** : `kuc.py`, `kuc_api.py`, programmes `.kuc`. Les anciens `mini_cuda.py` et `kuda.py` sont de petits fichiers qui redirigent vers les nouveaux ; toute extension de programme reste acceptée.
 
@@ -113,6 +113,27 @@ Un exemple pas à pas avec des images et plusieurs blocs 2D : [TUTORIEL_2.md](TU
 **`ELSE IF`** : plusieurs cas à la suite, **un seul `END`** pour toute la chaîne. `ELSE IF` doit être écrit sur la **même ligne** (si le `IF` est sur la ligne d'après, c'est l'ancienne forme, qui marche toujours avec deux `END`).
 
 **`FOR i = début UNTIL fin`** : `i` vaut `début`, puis `début + 1`, … jusqu'à `fin - 1` (**`fin` est exclue**, comme `ZEROS(n)` qui donne les cases `0` à `n - 1`). `fin` est recalculée à chaque tour. C'est un raccourci d'un `WHILE` : après la boucle, `i` vaut `fin`. `UNTIL` n'est un mot réservé que juste après `FOR i = …`.
+
+**`BREAK` et `CONTINUE`** (v2.29) : dans un `WHILE` ou un `FOR`, `BREAK` **sort de la boucle** tout de suite, `CONTINUE` **saute le reste du tour** et passe au suivant. Ils agissent sur la boucle **la plus proche** (celle qui les contient directement). Dans un `FOR`, après `BREAK` la variable garde sa valeur (le pas n'est pas fait) ; après `CONTINUE` le pas est fait, donc la boucle avance. En dehors d'une boucle, ils sont refusés avec un message clair. Dans un kernel, si certains threads sortent plus tôt, un `SYNC` placé plus loin dans la boucle est « divergent » : les threads qui restent l'attendent en vain (même règle que pour un `IF`).
+
+<!-- teste -->
+```kuc
+total = 0
+FOR i = 0 UNTIL 10
+    IF i % 2 == 1
+        CONTINUE
+    END
+    IF i > 6
+        BREAK
+    END
+    total = total + i
+END
+PRINT "total =", total, "; i =", i
+```
+
+```text
+total = 12 ; i = 8
+```
 
 **Nombres** : `0xFF` (hexadécimal, 255), `0b1010` (binaire, 10), `1e-9` et `2.5E3` (exposant : le résultat est un `FLOAT`). Un nombre `FLOAT` trop grand (`1e999`) est refusé.
 

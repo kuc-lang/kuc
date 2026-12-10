@@ -362,7 +362,7 @@ def cli_demos_et_options():
         assert mc.main([]) == 0
         assert mc.main(['--bidon']) == 2
         assert mc.main(['--version']) == 0
-    assert mc.VERSION == "2.28"
+    assert mc.VERSION == "2.29"
 
 
 # ----------------------------------------------------------------------
@@ -1201,7 +1201,7 @@ def c_fuzz_court_emulateur_contre_c():
 
 @test
 def version_et_options_2_5():
-    assert mc.VERSION == "2.28"
+    assert mc.VERSION == "2.29"
     for o in ('--c', '--omp', '--comparer', '--ecrire-c', '--temps'):
         assert o in mc.OPTIONS_CONNUES, o
     assert len(mc.DEMOS) == 38
@@ -2063,6 +2063,11 @@ def cli_exemples_et_bibliotheque():
             attendus['gros_tableau'] = "10000000000"
             attendus['appareil_reel'] = "[36, 100]"
             attendus['float32_gpu'] = "[10.5, 21.0, 31.5, 42.0, 0.3500000238418579, 0.5]"
+            attendus['vie'] = "010000"
+            attendus['table'] = "6\t12\t18\t24\t30\t36"
+            attendus['premiers'] = "37"
+            attendus['collatz'] = "[0, 1, 7, 2, 5, 8, 16, 3, 19, 6, 14, 9, 9, 17, 17, 4]"
+            attendus['mandelbrot'] = "1 1 1 1 1 1 1 2 2 2 2 3 3 3 3 3 3 3 3 3 3 3 2 2 2 2 2 2 2 2"
             assert set(mc.EXEMPLES) == set(attendus) | {'bonjour', 'course'}
             for nom in mc.EXEMPLES:
                 src = open(os.path.join('exemples', nom + '.kuc')).read()
@@ -2582,7 +2587,7 @@ def opencl_ecrire_fichiers_et_cli():
                 assert mc.main(['--ecrire-opencl', 'p.kuc']) == 0
             assert "opencl/somme_carres.cl" in tampon.getvalue().replace('\\', '/'), tampon.getvalue()
             texte = open(os.path.join('opencl', 'somme_carres.cl')).read()
-            assert texte.startswith("/* Genere par kuc 2.28") and "__kernel void somme_carres(" in texte
+            assert texte.startswith("/* Genere par kuc 2.29") and "__kernel void somme_carres(" in texte
             assert "f_somme_i_l(" in texte and "atom_add(" in texte
             r = _clang_cl(texte)
             assert r in (None, ''), r
@@ -3484,7 +3489,7 @@ def v228_auto_test_appareil_avertit_si_calculs_64_bits_faux():
     sortie, _j = _reel(ADDVEC)                                      # auto-test coupe : pas d'avertissement
     assert not any("[ATTENTION]" in s for s in sortie), sortie
     assert mc.CONTOURNEMENTS['fiable'] is False
-    mc.CONTOURNEMENTS.update(cst=False, ids=False, fiable=True)
+    mc.CONTOURNEMENTS.update(cst=False, ids=False, mul=False, fiable=True)
 
 
 @test
@@ -4528,7 +4533,7 @@ def v226_plus_aucune_trace_de_download_cuda_dans_les_documents_publics():
 def v226_le_guide_explique_atomic_et_les_nouveautes_du_langage():
     guide = _lire('GUIDE_KUC.md')
     for mot in ("ELSE IF", "FOR i = d", "UNTIL", "0xFF", "0b1010", "ATOMIC_MIN", "ATOMIC_MAX", "PRINT \"texte\"",
-                "(a < b) AND (b < c)", "(v2.28)"):
+                "(a < b) AND (b < c)", "(v" + mc.VERSION + ")"):
         assert mot in guide, mot
     assert "Pas de notation scientifique" not in guide
     glossaire = _lire('GLOSSAIRE.md')
@@ -4656,6 +4661,15 @@ def v228_fuzz_appareil_limite_ne_diverge_pas():
 @test
 def v228_changelog_et_nouveautes():
     assert "2.28" in _lire('CHANGELOG.md') and "INT32" in _lire('CHANGELOG.md')
+
+
+@test
+def v228_pyproject_decrit_le_paquet_pip_et_suit_la_version():
+    p = _lire('pyproject.toml')
+    assert 'name = "kuc"' in p and 'version = "%s"' % mc.VERSION in p, p[:300]
+    assert 'Apache-2.0' in p and 'kuc = "kuc:console"' in p and 'py-modules = ["kuc", "kuc_api"]' in p
+    assert "Michel F. NGUINDJEL" in p and ("Bore" + "lle") not in p and "Matip" not in p
+    assert callable(mc.console)
 
 
 @test
@@ -4812,6 +4826,267 @@ def principal():
     print(f"\n{len(TESTS) - echecs - ignores}/{len(TESTS) - ignores} tests passent"
           + (f" ({ignores} ignores)" if ignores else ""))
     return 1 if echecs else 0
+
+
+
+# ---------------------------------------------------------------- v2.29 : BREAK / CONTINUE, produit sur
+
+PROG_SAUTS = """KERNEL k(INT[] out, INT n)
+  s = 0
+  FOR i = 0 UNTIL n
+    IF i == 3
+      CONTINUE
+    END
+    IF i == 7
+      BREAK
+    END
+    s = s + i
+  END
+  j = 0
+  WHILE j < 100
+    j = j + 1
+    IF j % 2 == 0
+      CONTINUE
+    END
+    IF j > 9
+      BREAK
+    END
+    s = s + 100 * j
+  END
+  out[threadIdx.x] = s + i * 1000000
+END
+out = ZEROS(2)
+LAUNCH k <<<1, 2>>>(out, 10)
+PRINT out
+"""
+
+
+@test
+def v229_break_continue_valeurs_exactes_emulateur_c_et_opencl():
+    # a la main : FOR 0..6 sauf 3 = 18 ; BREAK a i = 7 ; impairs 1..9 = 2500 ; BREAK a j = 11
+    sortie = lancer(PROG_SAUTS)
+    assert "[7002518, 7002518]" in [str(x) for x in sortie], sortie
+    exiger_c()
+    emu, c = les_deux(PROG_SAUTS)
+    assert emu[1] is None and c[1] is None and emu[0] == c[0], (emu, c)
+    (e, ee, _), (o, eo, _) = _cl(PROG_SAUTS)
+    assert ee is None and eo is None and e == o == emu[0], (e, o)
+
+
+@test
+def v229_break_continue_imbriques_dans_func_et_for_garde_son_pas():
+    src = """FUNC INT premier_pair(INT[] v, INT n)
+  r = 0 - 1
+  FOR i = 0 UNTIL n
+    IF v[i] % 2 != 0
+      CONTINUE
+    END
+    r = i
+    BREAK
+  END
+  RETURN r
+END
+KERNEL k(INT[] v, INT[] out, INT n)
+  t = threadIdx.x
+  c = 0
+  FOR a = 0 UNTIL 5
+    FOR b = 0 UNTIL 5
+      IF b > a
+        BREAK
+      END
+      IF (a + b) % 2 == 1
+        CONTINUE
+      END
+      c = c + 1
+    END
+    IF a == t + 2
+      BREAK
+    END
+  END
+  out[t] = c * 100 + premier_pair(v, n)
+END
+v = [1, 3, 5, 6, 7]
+out = ZEROS(4)
+LAUNCH k <<<1, 4>>>(v, out, 5)
+PRINT out
+"""
+    assert "[403, 603, 903, 903]" in [str(x) for x in lancer(src)]
+    (e, ee, _), (o, eo, _) = _cl(src)
+    assert ee is None and eo is None and e == o
+    # BREAK dans un FOR : le pas n'est pas fait, i garde sa valeur (comme en C) ; CONTINUE : le pas est fait
+    src2 = "FOR i = 0 UNTIL 10\n  IF i == 4\n    BREAK\n  END\nEND\nPRINT i\n"
+    assert [str(x) for x in lancer(src2)][-1] == "4"
+    src3 = "n = 0\nFOR i = 0 UNTIL 5\n  CONTINUE\n  n = 99\nEND\nPRINT n, i\n"
+    assert [str(x) for x in lancer(src3)][-1].replace(" ", "") in ("05", "0,5", "0 5")
+
+
+@test
+def v229_break_continue_hors_boucle_erreur_claire_et_mots_reserves():
+    e = erreur("PRINT 1\nBREAK\n")
+    assert "ne s'ecrit que dans un WHILE ou un FOR" in e.message and e.ligne == 2, e.message
+    e = erreur("IF 1 == 1\n  CONTINUE\nEND\n")
+    assert "CONTINUE ne s'ecrit que dans" in e.message
+    # un BREAK dans une boucle interne ne casse pas la boucle externe
+    src = "t = 0\nFOR a = 0 UNTIL 3\n  FOR b = 0 UNTIL 10\n    BREAK\n  END\n  t = t + 1\nEND\nPRINT t\n"
+    assert [str(x) for x in lancer(src)][-1] == "3"
+
+
+@test
+def v229_produit_sur_opencl_meme_resultat_et_sans_effet_par_defaut():
+    src = ("KERNEL k(INT[] o)\n    gid = blockIdx.x * blockDim.x + threadIdx.x\n"
+           "    o[gid] = ((ABS(gid) * (gid * gid)) * MIN(1000, (1 - 65535))) * (0 - 3) + 123456789012 * (gid + 5)\nEND\n"
+           "o = ZEROS(24)\nLAUNCH k <<<4, 6>>> (o)\nPRINT o")
+    avant = os.environ.pop('KUC_CL_MUL', None)
+    try:
+        assert "mc_mul" not in _source_cl(src, 'k')
+        os.environ['KUC_CL_MUL'] = 'sur'
+        cl = _source_cl(src, 'k')
+        assert "mc_mul(" in cl and "mul_hi" in cl, cl
+        (e, ee, _), (o, eo, _) = _cl(src)
+        assert ee is None and eo is None and e == o, (e, o)
+        os.environ['KUC_CL_MUL'] = 'non'
+        assert "mc_mul" not in _source_cl(src, 'k')
+    finally:
+        os.environ.pop('KUC_CL_MUL', None)
+        if avant is not None:
+            os.environ['KUC_CL_MUL'] = avant
+
+
+
+def _fichier_depot(*morceaux):
+    """Chemin d'un fichier du depot (dossiers compris) ; Ignore si on travaille a plat."""
+    p = os.path.join(_racine(), *morceaux)
+    if not os.path.exists(p):
+        raise Ignore("/".join(morceaux) + " absent (dossier a plat)")
+    return p
+
+
+@test
+def v229_depot_logo_securite_modeles_et_bien_demarrer():
+    for morceaux in (("docs", "logo", "kuc_logo_principal.png"), ("docs", "logo", "kuc_icone_512.png"),
+                     ("docs", "logo", "kuc_icone_principale.svg"), ("SECURITY.md",),
+                     (".github", "ISSUE_TEMPLATE", "rapport_gpu.md"), (".github", "ISSUE_TEMPLATE", "config.yml"),
+                     ("docs", "BIEN_DEMARRER.md")):
+        _fichier_depot(*morceaux)
+    readme = _lire('README.md')
+    assert "docs/logo/kuc_logo_principal.png" in readme and "BIEN_DEMARRER.md" in readme
+    assert "Adreno 506" in readme and "pas encore résolu" in readme       # phrase honnete sur les GPU
+    bd = open(_fichier_depot("docs", "BIEN_DEMARRER.md"), encoding='utf-8').read()
+    for mot in ("python tests/test_kuc.py", "git commit -s", "python -I", "Rapport GPU"):
+        assert mot in bd, mot
+    import re
+    for morceaux in (("docs", "BIEN_DEMARRER.md"), ("SECURITY.md",), ("docs", "logo", "LISEZMOI.md"),
+                     ("docs", "logo", "kuc_logo_principal.svg"), (".github", "ISSUE_TEMPLATE", "rapport_gpu.md")):
+        texte = open(_fichier_depot(*morceaux), encoding='utf-8').read()
+        assert not re.search(r"Bore" + r"lle|Afri" + r"Link|Matip|feuille de route", texte, re.I), morceaux
+
+
+@test
+def v229_changelog_guide_et_nouveautes_parlent_de_break_continue():
+    assert "BREAK" in _lire('CHANGELOG.md') and "KUC_CL_MUL" in _lire('CHANGELOG.md')
+    guide = _lire('GUIDE_KUC.md')
+    assert "**`BREAK` et `CONTINUE`** (v2.29)" in guide
+    import io, contextlib
+    tampon = io.StringIO()
+    with contextlib.redirect_stdout(tampon):
+        assert mc.main(['--nouveautes']) == 0
+    assert "NOUVEAUTES v2.29" in tampon.getvalue() and "BREAK" in tampon.getvalue()
+
+
+
+@test
+def v229_decalages_surs_opencl_memes_resultats_que_l_emulateur():
+    # (Adreno 506, p136) : un long negatif decale d'un nombre de bits connu a l'execution perdait ses 32 bits du haut
+    src = ("KERNEL k(INT[] a, INT[] s, INT[] l, INT[] r)\n    i = threadIdx.x\n    r[i] = a[i] >> s[i]\n"
+           "    l[i] = (a[i] % 1048576) << s[i] % 40\nEND\n"
+           "a = [0, 1, 0 - 1, 0 - 512, 123456789012345, 0 - 123456789012345, 4611686018427387909, "
+           "0 - 4611686018427387909, 7, 0 - 7, 9007199254740993, 0 - 9007199254740993]\n"
+           "s = [0, 1, 9, 31, 32, 33, 63, 62, 5, 40, 17, 1]\nl = ZEROS(12)\nr = ZEROS(12)\n"
+           "LAUNCH k <<<1, 12>>> (a, s, l, r)\nPRINT r\nPRINT l")
+    avant = os.environ.pop('KUC_CL_MUL', None)
+    try:
+        assert "mc_shl" not in _source_cl(src, 'k')
+        os.environ['KUC_CL_MUL'] = 'sur'
+        cl = _source_cl(src, 'k')
+        assert "mc_shr(" in cl and "mc_shl(" in cl and "<< n" in cl, cl
+        (e, ee, _), (o, eo, _) = _cl(src)
+        assert ee is None and eo is None and e == o, (e, o)
+        # p136 : (~(g ^ g)) * (v1 << ...) ; a la main, g = 1 : v1 = -1, -1 << 9 = -512, (-1) * (-512) = 512
+        src2 = ("KERNEL k(INT[] o)\n    g = blockIdx.x * blockDim.x + threadIdx.x\n    IF g\n"
+                "        v1 = ((MIN(g, 5) * (~g)) + (g - (g - g)))\n"
+                "        o[g] = ((~(g ^ g)) * (v1 << (ABS((g - 10)) % 20)))\n    END\nEND\n"
+                "o = ZEROS(24)\nLAUNCH k <<<4, 6>>> (o)\nPRINT o")
+        (e2, ee2, _), (o2, eo2, _) = _cl(src2)
+        assert ee2 is None and eo2 is None and e2 == o2 and "512, 1024, 1152" in e2[-1], (e2, o2)
+    finally:
+        os.environ.pop('KUC_CL_MUL', None)
+        if avant is not None:
+            os.environ['KUC_CL_MUL'] = avant
+
+
+
+@test
+def v229_sonde_de_l_auto_test_est_juste_sur_un_appareil_sain_dans_tous_les_modes():
+    # La sonde fait tourner son mini-kernel dans le simulateur CPU (un appareil SAIN) : chaque mode doit etre accepte.
+    # Un appareil qui calcule faux le mode « normal » est simule en corrompant la premiere valeur des sondes sans mc_mul.
+    exiger_c()
+    import subprocess, tempfile
+    sources = []
+    rejetees = []
+
+    def faux_lancer(self, nom, src, opts, args, init, glob, loc):
+        sources.append(src)
+        d = tempfile.mkdtemp()
+        prog = mc.OCL_SIM_ENTETE + src + (
+            "\nint main(void) {\n  static long o[56]; static int w[8]; static unsigned char u[8];\n"
+            "  for (int i = 0; i < 8; i++) { w[i] = -8; u[i] = 72; }\n  mc_lsz[0] = 4; mc_ngr[0] = 2;\n"
+            "  for (long b = 0; b < 2; b++) for (long t = 0; t < 4; t++) { mc_gid[0] = b; mc_lid[0] = t; "
+            "sonde(o, 0, w, 0, u, 0); }\n  for (int i = 0; i < 56; i++) printf(\"%ld \", o[i]);\n  return 0; }\n")
+        c = os.path.join(d, 'a.c')
+        with open(c, 'w') as h:
+            h.write(prog)
+        r = subprocess.run(['gcc', '-O2', '-o', os.path.join(d, 'a'), c, '-lpthread', '-lm'],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr[:300]
+        res = [int(x) for x in subprocess.run([os.path.join(d, 'a')], capture_output=True, text=True).stdout.split()]
+        if corrompre[0] and ('mc_mul(' not in src or any(r and r in src for r in rejetees)):
+            res[0] = 12345
+        return [res], 0.0
+
+    ancien = mc.HoteOpenCL.lancer
+    env_avant = os.environ.get('KUC_AUTO_TEST')
+    try:
+        mc.HoteOpenCL.lancer = faux_lancer
+        os.environ['KUC_AUTO_TEST'] = 'oui'
+        for corrompre_, attendu in ((False, (False, False, False)), (True, (False, False, 'sur'))):
+            corrompre = [corrompre_]
+            sources.clear()
+            mc.CONTOURNEMENTS.update(cst=False, ids=False, mul=False, fiable=True)
+            h = mc.HoteOpenCL.__new__(mc.HoteOpenCL)
+            h.sonde_faite = False
+            h.avertissement = None
+            assert h.auto_test() is None
+            got = (mc.CONTOURNEMENTS['cst'], mc.CONTOURNEMENTS['ids'], mc.CONTOURNEMENTS['mul'])
+            assert got == attendu, (corrompre_, got)
+        assert "mc_shl(a1, 9)" in sources[-1] and "mc_mul((~(g ^ g))" in sources[-1]   # le cas p136 est dans la sonde
+        # chaque facon de couper un long en deux donne un programme qui compile et des produits exacts (simulateur) :
+        # on « casse » les precedentes et la sonde doit retenir celle-ci
+        for k, variante in enumerate(mc.MUL_VARIANTES):
+            rejetees[:] = [mc.prelude_mul(v) for v in list(mc.MUL_VARIANTES)[:k]]
+            corrompre[0] = True
+            mc.CONTOURNEMENTS.update(cst=False, ids=False, mul=False, fiable=True)
+            h = mc.HoteOpenCL.__new__(mc.HoteOpenCL)
+            h.sonde_faite = False
+            h.avertissement = None
+            assert h.auto_test() is None
+            assert mc.CONTOURNEMENTS['mul'] == variante, (variante, mc.CONTOURNEMENTS['mul'])
+    finally:
+        mc.HoteOpenCL.lancer = ancien
+        mc.CONTOURNEMENTS.update(cst=False, ids=False, mul=False, fiable=True)
+        if env_avant is None:
+            os.environ.pop('KUC_AUTO_TEST', None)
+        else:
+            os.environ['KUC_AUTO_TEST'] = env_avant
 
 
 if __name__ == '__main__':

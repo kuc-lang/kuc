@@ -1,3 +1,5 @@
+<p align="center"><img src="https://raw.githubusercontent.com/kuc-lang/kuc/main/docs/logo/kuc_logo_principal.png" alt="KuC - Kernel Unified Compiler" width="420"></p>
+
 # KuC — Kernel Unified Compiler
 
 **Un langage de kernels parallèles, ouvert, en Python pur, sans dépendance.**
@@ -46,9 +48,9 @@ python kuc.py --bibliotheque         # la bibliothèque (IMPORT) avec les types
 python kuc.py --aide                 # les commandes (aussi --help, -h) ; --nouveautes : l'historique
 ```
 
-Il faut Python 3.11+ (testé sur 3.11, 3.12, 3.13) ; `gcc` est optionnel (pour `--c`), une bibliothèque OpenCL aussi (pour `--opencl-reel`). **Rien à installer** avec pip.
+Il faut Python 3.11+ (testé sur 3.11, 3.12, 3.13) ; `gcc` est optionnel (pour `--c`), une bibliothèque OpenCL aussi (pour `--opencl-reel`). **Aucune dépendance.** Pour avoir la commande `kuc` partout : `pip install kuc` (puis `kuc --version`, `kuc exemples/addition.kuc`) ; sinon, un seul fichier : `kuc.py`.
 
-## Ce qui marche aujourd'hui (v2.28)
+## Ce qui marche aujourd'hui (v2.29)
 
 | Domaine | État |
 |---|---|
@@ -57,9 +59,11 @@ Il faut Python 3.11+ (testé sur 3.11, 3.12, 3.13) ; `gcc` est optionnel (pour `
 | Générateur C | kernels typés, OpenMP, `--comparer` contre l'émulateur |
 | Générateur OpenCL | OpenCL C 1.2 ; simulateur CPU intégré ; hôte OpenCL réel en `ctypes` (aucune dépendance) |
 | Bibliothèque | `histogrammes`, `images`, `maths`, `matrices` (dont produit en tuiles), `reductions`, `statistiques`, `tableaux`, `tri`, `vecteurs` |
-| Tests | 319 tests, fuzzer émulateur/C/OpenCL |
+| Tests | 328 tests, fuzzer émulateur/C/OpenCL |
 
 **Validé sur un vrai GPU** (Tesla T4, OpenCL 3.0 via Colab) : plus de 110 kernels (bibliothèque, démos, exemples, programmes aléatoires) donnent exactement les mêmes résultats que l'émulateur.
+
+**Sur un GPU de téléphone** (Qualcomm Adreno 506, essayé avec un seul appareil) : les kernels de la bibliothèque et des exemples donnent les mêmes résultats que l'émulateur, mais le compilateur OpenCL de cet appareil calcule faux certains produits d'entiers 64 bits. KuC le détecte à la première ouverture de l'appareil (auto-test) et contourne le problème dans la plupart des cas ; un cas particulier n'est **pas encore résolu**. Sur un GPU autre que ceux-là, rien n'est mesuré : `--opencl-reel` compare toujours le résultat à l'émulateur et signale une `DIVERGENCE`, ne te fie jamais à un GPU sans cette comparaison. Les rapports sur d'autres appareils (Mali, PowerVR, autres Adreno) sont précieux : voir le modèle « Rapport GPU » des *issues*.
 
 ## Chiffres mesurés — et leurs limites
 
@@ -99,7 +103,7 @@ python tools/bench_gpu.py court   # mesure GPU contre C (nécessite un appareil 
 
 ## Contribuer
 
-Lis [CONTRIBUTING.md](CONTRIBUTING.md). Les bienvenues : exemples, bibliothèque de kernels, tests, traductions, mesures sur d'autres GPU (surtout bas de gamme), rapports d'erreurs avec le programme `.kuc` qui les reproduit.
+Lis [docs/BIEN_DEMARRER.md](docs/BIEN_DEMARRER.md) puis [CONTRIBUTING.md](CONTRIBUTING.md). Les bienvenues : exemples, bibliothèque de kernels, tests, traductions, mesures sur d'autres GPU (surtout bas de gamme), rapports d'erreurs avec le programme `.kuc` qui les reproduit.
 
 ## Licence
 

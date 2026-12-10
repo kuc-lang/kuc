@@ -1,0 +1,35 @@
+# L'ensemble de Mandelbrot, en entiers : les nombres a virgule sont ecrits en « milliemes » (1000 = 1,0).
+# Pour chaque point c = (cx, cy) on repete  z = z * z + c  en partant de z = 0.
+# Si z s'eloigne trop (|z|^2 > 4), le point est « dehors » : BREAK arrete le calcul de ce thread tout de suite.
+# On affiche le nombre de tours fait, de 0 a 9 (9 = jamais sorti, donc « dedans »).
+# Un thread par point d'une image de 30 colonnes x 12 lignes.
+# Lance avec : python kuc.py exemples/mandelbrot.kuc
+KERNEL mandelbrot(INT[] image)
+    px = threadIdx.x
+    py = threadIdx.y
+    cx = px * 3300 / 29 - 2300
+    cy = py * 2400 / 11 - 1200
+    zx = 0
+    zy = 0
+    tours = 0
+    WHILE tours < 9
+        zx2 = zx * zx / 1000
+        zy2 = zy * zy / 1000
+        IF zx2 + zy2 > 4000
+            BREAK
+        END
+        nouveau_zx = zx2 - zy2 + cx
+        zy = 2 * zx * zy / 1000 + cy
+        zx = nouveau_zx
+        tours = tours + 1
+    END
+    image[py * 30 + px] = tours
+END
+
+image = ZEROS(360)
+LAUNCH mandelbrot <<<1, (30, 12)>>> (image)
+
+FOR ligne = 0 UNTIL 12
+    d = ligne * 30
+    PRINT image[d]; " "; image[d + 1]; " "; image[d + 2]; " "; image[d + 3]; " "; image[d + 4]; " "; image[d + 5]; " "; image[d + 6]; " "; image[d + 7]; " "; image[d + 8]; " "; image[d + 9]; " "; image[d + 10]; " "; image[d + 11]; " "; image[d + 12]; " "; image[d + 13]; " "; image[d + 14]; " "; image[d + 15]; " "; image[d + 16]; " "; image[d + 17]; " "; image[d + 18]; " "; image[d + 19]; " "; image[d + 20]; " "; image[d + 21]; " "; image[d + 22]; " "; image[d + 23]; " "; image[d + 24]; " "; image[d + 25]; " "; image[d + 26]; " "; image[d + 27]; " "; image[d + 28]; " "; image[d + 29]
+END

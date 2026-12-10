@@ -3,6 +3,12 @@
 Les décisions et les mesures de chaque version sont consignées par l'auteur dans un Document Maître (DM) ; les points importants sont repris ici.
 Les versions 1 à 2.21 s'appelaient `mini_cuda.py` (API : `kuda.py`, extension `.kuda`) ; le projet s'appelle KuC depuis la 2.22.
 
+## 2.29 — BREAK, CONTINUE, exemples
+- `BREAK` (sortir de la boucle) et `CONTINUE` (passer au tour suivant) dans `WHILE` et `FOR`. Ils agissent sur la boucle la plus proche ; dans un `FOR`, `CONTINUE` fait quand même le pas (`i = i + 1`), `BREAK` non. Hors d'une boucle : message clair. Identiques dans l'émulateur, en C et en OpenCL (le programme est traduit à la lecture en instructions déjà connues : aucun changement dans les générateurs).
+- `python kuc.py --exemples` écrit 23 exemples : quatre nouveaux, `vie` (jeu de la vie), `table` (table de multiplication), `premiers` (nombres premiers) et `collatz`, plus `mandelbrot` (l'ensemble de Mandelbrot en entiers, un thread par point).
+- Calcul 64 bits « sûr » pour les GPU dont le compilateur calcule mal les multiplications ou les décalages d'entiers : `KUC_CL_MUL=sur|non`. Chaque produit `INT` et chaque décalage `<<` `>>` est refait avec des morceaux de 32 bits (`mul`, `mul_hi`, décalages 32 bits). L'auto-test de l'appareil l'essaie en dernier recours ; la sonde contrôle trois cas de plus (dont un produit dont un facteur est un décalage).
+- Dépôt : logo (`docs/logo/`), modèle de rapport GPU, `SECURITY.md`, `docs/BIEN_DEMARRER.md`.
+
 ## 2.28 — Appareil limité
 - `ATOMIC_ADD`, `ATOMIC_MIN`, `ATOMIC_MAX` acceptent les tableaux `INT32[]` (avant : refusés). En OpenCL ils utilisent les atomiques 32 bits de base : ils tournent sur un GPU de téléphone sans `cl_khr_int64_base_atomics` (mesuré : Adreno 506). Dépassement 32 bits = erreur claire, identique dans l'émulateur, en C et en OpenCL.
 - Fuzzer « appareil limité » (`python fuzz_c.py 300 10 limite`, `opencl-limite`, `reel-limite`) : génère seulement des programmes sans `FLOAT` double ni atomique 64 bits, donc réellement lancés et comparés sur un petit GPU (le fuzzer précédent ne comparait rien sur l'Adreno).

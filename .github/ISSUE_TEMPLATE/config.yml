@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Une faille de sécurité ?
+    url: https://github.com/kuc-lang/kuc/security/advisories/new
+    about: Signale-la en privé (ne l'écris pas dans une issue publique).

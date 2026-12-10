@@ -1,0 +1,38 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kuc"
+version = "2.29"
+description = "KuC (Kernel Unified Compiler) : un langage de noyaux de calcul parallele, en Python pur, sans dependance. Emulateur, C (OpenMP) et OpenCL."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "Michel F. NGUINDJEL" }]
+keywords = ["gpu", "kernels", "compiler", "opencl", "openmp", "parallel", "emulator"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Education",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Compilers",
+    "Topic :: Scientific/Engineering",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/kuc-lang/kuc"
+Source = "https://github.com/kuc-lang/kuc"
+Issues = "https://github.com/kuc-lang/kuc/issues"
+Changelog = "https://github.com/kuc-lang/kuc/blob/main/CHANGELOG.md"
+
+[project.scripts]
+kuc = "kuc:console"
+
+[tool.setuptools]
+py-modules = ["kuc", "kuc_api"]

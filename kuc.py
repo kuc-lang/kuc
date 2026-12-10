@@ -25,6 +25,14 @@ POUR APPRENDRE (dans le dossier docs/ du depot)
     TUTORIEL.md (10 minutes), TUTORIEL_2.md (ATOMIC, SYNC, SHARED, warps, grilles 2D), BIBLIOTHEQUE.md (les IMPORT),
     GLOSSAIRE.md (chaque mot), GUIDE_KUC.md (tout le langage)
 
+NOUVEAUTES v2.29 (BREAK, CONTINUE, quatre exemples, produit 64 bits sur pour les GPU qui se trompent)
+    BREAK sort de la boucle (WHILE ou FOR) la plus proche ; CONTINUE saute le reste du tour. Dans un FOR, apres BREAK la
+    variable garde sa valeur ; apres CONTINUE le pas est fait. Hors d'une boucle : message clair. Emulateur, C et OpenCL
+    donnent le meme resultat (le programme est traduit a la lecture en instructions deja connues).
+    --exemples ecrit 4 exemples de plus : vie (jeu de la vie), table, premiers, collatz.
+    GPU : KUC_CL_MUL=sur refait chaque produit 64 bits et chaque decalage << >> avec des morceaux de 32 bits (pour un
+    compilateur de GPU qui calcule faux le produit ou le decalage lui-meme) ; l'auto-test l'essaie en dernier recours.
+
 NOUVEAUTES v2.28 (atomiques sur INT32 : ils marchent sur les GPU de telephone)
     ATOMIC_ADD / ATOMIC_MIN / ATOMIC_MAX acceptent maintenant les tableaux INT32[] (avant : INT et FLOAT seulement).
     En OpenCL ils utilisent les atomiques 32 bits du OpenCL de base : ils tournent sur un GPU sans
@@ -336,7 +344,7 @@ import tempfile
 import time
 from pprint import pprint
 
-VERSION = "2.28"
+VERSION = "2.29"
 PRAGMAS_CONNUS = ('unsafe',)
 ATOMIQUES = ('ATOMIC_ADD', 'ATOMIC_MIN', 'ATOMIC_MAX')
 # Fonctions de warp : x = WARP_SUM(v). Nom -> nombre d'arguments. Une operation de warp est une
@@ -405,7 +413,7 @@ TOKENS = [
     ('NOMBRE', r'0[xX][0-9a-fA-F]+|0[bB][01]+|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?'),
     ('TEXTE', r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\''),
     # Les mots-cles AVANT IDENT, avec \b pour ne pas avaler "ENDING" etc.
-    ('MOT_CLE', r'\b(?:KERNEL|LAUNCH|IF|ELSE|END|WHILE|FOR|PRINT|SHARED|SYNC|PRAGMA|WARP_SHFL_DOWN|WARP_SHFL_UP|WARP_SHFL_XOR|WARP_SHFL|WARP_SUM|WARP_MIN|WARP_MAX|WARP_ANY|WARP_ALL|WARP_BALLOT|ATOMIC_ADD|ATOMIC_MIN|ATOMIC_MAX|INT32|UINT8|FLOAT32|INT|FLOAT|AND|OR|NOT|IMPORT|FUNC|RETURN)\b'),
+    ('MOT_CLE', r'\b(?:KERNEL|LAUNCH|IF|ELSE|END|WHILE|FOR|BREAK|CONTINUE|PRINT|SHARED|SYNC|PRAGMA|WARP_SHFL_DOWN|WARP_SHFL_UP|WARP_SHFL_XOR|WARP_SHFL|WARP_SUM|WARP_MIN|WARP_MAX|WARP_ANY|WARP_ALL|WARP_BALLOT|ATOMIC_ADD|ATOMIC_MIN|ATOMIC_MAX|INT32|UINT8|FLOAT32|INT|FLOAT|AND|OR|NOT|IMPORT|FUNC|RETURN)\b'),
     ('IDENT', r'(?:threadIdx|blockIdx|blockDim|gridDim)\.[xyz]\b|[A-Za-z_][A-Za-z_0-9]*'),
     # Les symboles longs (<<<, >>>, ==...) AVANT les symboles courts
     ('SYMBOLE', r'<<<|>>>|<<|>>|==|!=|<=|>=|[+\-*/%<>=\[\](),;&|^~]'),
@@ -468,6 +476,8 @@ class Parser:
         self.tokens = tokens
         self.i = 0
         self.dims2d = {}        # SHARED 2D du kernel en cours : nom -> (lignes, colonnes)
+        self.prof_boucle = 0    # nombre de WHILE/FOR ouverts (BREAK/CONTINUE n'ont de sens que dedans)
+        self.n_boucle = 0       # numerotation des variables cachees des boucles
 
     # --- outils ---
     def peek(self, decalage=0):
@@ -718,13 +728,92 @@ class Parser:
             raise self.erreur(f"FOR i = debut UNTIL fin : on attendait UNTIL, on a trouve '{trouve}'", t)
         self.avancer()
         fin = self.expr()
+        self.prof_boucle += 1
         corps = self.bloc()
+        self.prof_boucle -= 1
         self.attendre('END')
         p = self.pos(nom_tok)
         var = ('var', nom_tok[1], p)
         pas = ('assign', var, ('bin', '+', var, ('num', 1), p), p)
-        return [('assign', var, debut, pos),
-                ('while', ('bin', '<', var, fin, p), corps + [pas], pos)]
+        return [('assign', var, debut, pos)] + self.fabriquer_boucle(
+            ('bin', '<', var, fin, p), corps, pos, pas)
+
+    # --- BREAK / CONTINUE : traduits des la lecture en instructions deja connues ------------
+    # Chaque boucle qui en contient recoit deux variables cachees (__brk_N, __cnt_N) :
+    # BREAK  -> __brk_N = 1 ; CONTINUE -> __cnt_N = 1 ; ce qui SUIT dans le tour est range dans
+    # IF (__brk_N == 0 AND __cnt_N == 0) ; la condition devient (__brk_N == 0 AND cond) ;
+    # dans un FOR le pas (i = i + 1) s'execute apres un CONTINUE mais pas apres un BREAK.
+    # L'emulateur, le C et l'OpenCL n'ont donc rien de nouveau a savoir.
+    def _usage_sauts(self, instrs):
+        brk = cnt = False
+        for x in instrs:
+            if x[0] == 'break':
+                brk = True
+            elif x[0] == 'continue':
+                cnt = True
+            elif x[0] == 'if':
+                for sous in (x[2], x[3]):
+                    b, c = self._usage_sauts(sous)
+                    brk, cnt = brk or b, cnt or c
+        return brk, cnt
+
+    def _reecrire_sauts(self, instrs, brk, cnt):
+        """Rend (nouvelles instructions, 'un saut peut avoir eu lieu')."""
+        sortie = []
+        for k, x in enumerate(instrs):
+            saut = False
+            if x[0] in ('break', 'continue'):
+                p = x[1]
+                nom = brk if x[0] == 'break' else cnt
+                sortie.append(('assign', ('var', nom, p), ('num', 1), p))
+                saut = True
+            elif x[0] == 'if':
+                alors, a = self._reecrire_sauts(x[2], brk, cnt)
+                sinon, b = self._reecrire_sauts(x[3], brk, cnt)
+                sortie.append(('if', x[1], alors, sinon, x[4]))
+                saut = a or b
+            else:
+                sortie.append(x)
+            if saut and k + 1 < len(instrs):
+                p = x[-1]
+                reste, _ = self._reecrire_sauts(instrs[k + 1:], brk, cnt)
+                sortie.append(('if', self._garde(brk, cnt, p), reste, [], p))
+                return sortie, True
+            if saut:
+                return sortie, True
+        return sortie, False
+
+    @staticmethod
+    def _garde(brk, cnt, p):
+        tests = [('bin', '==', ('var', n, p), ('num', 0), p) for n in (brk, cnt) if n]
+        g = tests[0]
+        for t in tests[1:]:
+            g = ('bin', 'and', g, t, p)
+        return g
+
+    def fabriquer_boucle(self, cond, corps, pos, pas=None):
+        """Rend la liste d'instructions d'une boucle (avec BREAK/CONTINUE traduits)."""
+        a_brk, a_cnt = self._usage_sauts(corps)
+        if not (a_brk or a_cnt):
+            return [('while', cond, corps + ([pas] if pas else []), pos)]
+        self.n_boucle += 1
+        brk = f'__brk_{self.n_boucle}' if a_brk else None
+        cnt = f'__cnt_{self.n_boucle}' if a_cnt else None
+        nouveau, _ = self._reecrire_sauts(corps, brk, cnt)
+        avant = []
+        debut_tour = []
+        if brk:
+            avant.append(('assign', ('var', brk, pos), ('num', 0), pos))
+            cond = ('bin', 'and', ('bin', '==', ('var', brk, pos), ('num', 0), pos), cond, pos)
+        if cnt:
+            debut_tour.append(('assign', ('var', cnt, pos), ('num', 0), pos))
+        fin = []
+        if pas:
+            if brk:     # BREAK : on ne fait pas le pas ; CONTINUE : on le fait
+                fin = [('if', ('bin', '==', ('var', brk, pos), ('num', 0), pos), [pas], [], pos)]
+            else:
+                fin = [pas]
+        return avant + [('while', cond, debut_tour + nouveau + fin, pos)]
 
     ECHAPPEMENTS = {'n': '\n', 't': '\t', '\\': '\\', '"': '"', "'": "'"}
 
@@ -803,9 +892,18 @@ class Parser:
 
         if self.accepter('WHILE'):
             cond = self.expr()
+            self.prof_boucle += 1
             corps = self.bloc()
+            self.prof_boucle -= 1
             self.attendre('END')
-            return ('while', cond, corps, pos)
+            res = self.fabriquer_boucle(cond, corps, pos)
+            return res[0] if len(res) == 1 else res
+
+        if t[0] == 'MOT_CLE' and t[1] in ('BREAK', 'CONTINUE'):
+            self.avancer()
+            if self.prof_boucle == 0:
+                raise self.erreur(f"{t[1]} ne s'ecrit que dans un WHILE ou un FOR", t)
+            return ('break' if t[1] == 'BREAK' else 'continue', pos)
 
         if t[0] == 'MOT_CLE' and t[1] in ATOMIQUES:
             self.avancer()
@@ -2377,6 +2475,61 @@ OCL_PRELUDE = r'''#pragma OPENCL FP_CONTRACT OFF
 static inline long mc_abs_i(long a) { return a < 0 ? -a : a; }
 static inline long mc_min_i(long a, long b) { return (b < a) ? b : a; }
 static inline long mc_max_i(long a, long b) { return (b > a) ? b : a; }'''
+# Calcul 64 bits « sur » (KUC_CL_MUL=sur|vect|mem|signe) : produit et decalages refaits avec des morceaux de 32 bits
+# (mul et mul_hi natifs), pour les compilateurs de GPU qui calculent mal le produit 64 bits lui-meme.
+# Les variantes ne different que par la FACON de couper un long en deux moities de 32 bits et de les recoller :
+# certains compilateurs se trompent sur un de ces gestes (Adreno 506 : la moitie haute d'un decalage lue comme 0).
+MUL_VARIANTES = {
+    'sur': r'''static inline uint mc_lo(long a) { return (uint)a; }
+static inline uint mc_hi(long a) { return (uint)((ulong)a >> 32); }
+static inline long mc_mk(uint lo, uint hi) { return (long)(((ulong)hi << 32) | (ulong)lo); }''',
+    'signe': r'''static inline uint mc_lo(long a) { return (uint)(a & 0xFFFFFFFFL); }
+static inline uint mc_hi(long a) { return (uint)(a >> 32); }
+static inline long mc_mk(uint lo, uint hi) { return ((long)(int)hi << 32) + (long)lo; }''',
+    'vect': r'''static inline uint mc_lo(long a) { return as_uint2(a).x; }
+static inline uint mc_hi(long a) { return as_uint2(a).y; }
+static inline long mc_mk(uint lo, uint hi) { uint2 v; v.x = lo; v.y = hi; return as_long(v); }''',
+    'mem': r'''static inline uint mc_lo(long a) { long t = a; uint* p = (uint*)&t; return p[0]; }
+static inline uint mc_hi(long a) { long t = a; uint* p = (uint*)&t; return p[1]; }
+static inline long mc_mk(uint lo, uint hi) { long t; uint* p = (uint*)&t; p[0] = lo; p[1] = hi; return t; }''',
+}
+MUL_CORPS = r'''static inline long mc_mul(long a, long b) {
+    uint al = mc_lo(a), ah = mc_hi(a), bl = mc_lo(b), bh = mc_hi(b);
+    uint lo = al * bl;
+    uint hi = mul_hi(al, bl) + al * bh + ah * bl;
+    return mc_mk(lo, hi);
+}
+/* Decalages 64 bits « surs » : seulement des decalages 32 bits. n est dans 0..63. */
+static inline long mc_shl(long a, long b) {
+    uint al = mc_lo(a), ah = mc_hi(a), n = (uint)b & 63u, hi, lo;
+    if (n == 0u) return a;
+    if (n < 32u) { hi = (ah << n) | (al >> (32u - n)); lo = al << n; }
+    else { hi = al << (n - 32u); lo = 0u; }
+    return mc_mk(lo, hi);
+}
+static inline long mc_shr(long a, long b) {
+    uint al = mc_lo(a), ah = mc_hi(a), n = (uint)b & 63u, hi, lo;
+    if (n == 0u) return a;
+    if (n < 32u) { lo = (al >> n) | (ah << (32u - n)); hi = (uint)((int)ah >> (int)n); }
+    else { lo = (uint)((int)ah >> (int)(n - 32u)); hi = (uint)((int)ah >> 31); }
+    return mc_mk(lo, hi);
+}'''
+
+
+def prelude_mul(variante):
+    return MUL_VARIANTES[variante] + "\n" + MUL_CORPS
+
+
+def _mul_mode():
+    """Variante du calcul 64 bits « sur » a utiliser (nom) ou None : KUC_CL_MUL=non|sur|vect|mem|signe, sinon l'auto-test."""
+    v = os.environ.get('KUC_CL_MUL', '')
+    if v in ('non', 'off', '0'):
+        return None
+    if v in MUL_VARIANTES:
+        return v
+    if v in ('oui', '1', 'tout', 'int', 'opaque'):
+        return 'sur'
+    return CONTOURNEMENTS['mul'] or None
 OCL_PRELUDE_W = r'''#define MC_WARP 32
 #define MC_BLOC_MAX 1024     /* taille maximale d'un bloc pour les WARP_xxx (memoire locale) */
 static inline long mc_wb(long lid) { return lid - lid % MC_WARP; }
@@ -2451,7 +2604,11 @@ static size_t get_local_id(uint d) { return (size_t)mc_lid[d]; }
 static size_t get_group_id(uint d) { return (size_t)mc_gid[d]; }
 static size_t get_local_size(uint d) { return (size_t)mc_lsz[d]; }
 static size_t get_num_groups(uint d) { return (size_t)mc_ngr[d]; }
+typedef struct { uint x, y; } uint2;
+static uint2 as_uint2(long a) { uint2 r; memcpy(&r, &a, 8); return r; }
+static long as_long(uint2 v) { long a; memcpy(&a, &v, 8); return a; }
 static uint get_work_dim(void) { return 1; }
+static uint mul_hi(uint a, uint b) { return (uint)(((ulong)a * (ulong)b) >> 32); }
 static pthread_mutex_t mc_mx = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t mc_cv = PTHREAD_COND_INITIALIZER;
 /* Un seul thread tourne a la fois, dans l'ordre 0, 1, 2... entre deux barrieres (comme
@@ -2497,15 +2654,15 @@ static void lire(void* p, size_t n, FILE* f) {
 
 # Contournements de compilateurs de GPU qui calculent mal certains entiers 64 bits (constatee sur Adreno 506 :
 # « long negatif x constante ecrite dans le programme »). Decides a l'ouverture de l'appareil par une
-# mini-sonde (HoteOpenCL.sonde), ou forces a la main : KUC_CL_CST=opaque|non, KUC_CL_IDS=int|non.
-CONTOURNEMENTS = {'cst': False, 'ids': False, 'fiable': True}
+# mini-sonde (HoteOpenCL.sonde), ou forces a la main : KUC_CL_CST=opaque|non, KUC_CL_IDS=int|non, KUC_CL_MUL=sur|non.
+CONTOURNEMENTS = {'cst': False, 'ids': False, 'mul': False, 'fiable': True}
 
 
 def _contournement(nom, env):
     v = os.environ.get(env, '')
     if v in ('non', 'off', '0'):
         return False
-    if v in ('opaque', 'tout', 'int', 'oui', '1'):
+    if v in ('opaque', 'tout', 'int', 'sur', 'oui', '1'):
         return True
     return CONTOURNEMENTS[nom]
 
@@ -2682,6 +2839,10 @@ class GenerateurOpenCL(GenerateurC):
                 return f"((long)({self.vrai(lc, lt)} {c_op} {self.vrai(rc, rt)}))", 'INT'
             if op in VerificateurTypes.COMPARAISONS:
                 return f"((long)(({lc}) {op} ({rc})))", 'INT'
+            if op == '*' and self.res(lt, rt) == 'INT' and _mul_mode():
+                return f"mc_mul({lc}, {rc})", 'INT'
+            if op in ('<<', '>>') and self.res(lt, rt) == 'INT' and _mul_mode():
+                return f"{'mc_shl' if op == '<<' else 'mc_shr'}({lc}, {rc})", 'INT'
             if op == '*' and _contournement('cst', 'KUC_CL_CST') and self.res(lt, rt) == 'INT':
                 # Contournement (voir CONTOURNEMENTS) : le compilateur de certains GPU calcule faux un produit
                 # 64 bits quand il voit une valeur connue d'avance (constante) ou un entier etroit elargi.
@@ -2997,6 +3158,8 @@ class GenerateurOpenCL(GenerateurC):
         prelude = OCL_PRELUDE
         if 'MC_UN' in tout:
             prelude += "\n#define MC_UN ((long)(get_work_dim() >> 7) + 1L)"
+        if 'mc_mul(' in tout or 'mc_shl(' in tout or 'mc_shr(' in tout:
+            prelude += "\n" + prelude_mul(_mul_mode() or 'sur')
         if 'mc_min_f' in tout or 'mc_max_f' in tout:
             prelude += "\n" + OCL_PRELUDE_F
         if 'mc_min_g' in tout or 'mc_max_g' in tout:
@@ -5807,39 +5970,61 @@ class HoteOpenCL:
         if self.sonde_faite or os.environ.get('KUC_AUTO_TEST') == 'non':
             return self.avertissement
         self.sonde_faite = True
-        def essai(cst, ids):
+        NOMS = ("entier x constante", "negatif x constante", "(~t) x (~g)", "uchar x int", "produit x constante repliee",
+                "decalage d'un negatif", "produit d'un decalage")
+
+        def essai(cst, ids, mul=False):
             cv = "(long)(int)" if ids else "(long)"
             cste = "((long)(get_work_dim() >> 7) + 1L)" if cst else "1L"
+            def M(x, y):
+                return f"mc_mul({x}, {y})" if mul else f"(({x}) * ({y}))"
             # meme facon de lire les numeros de thread que le prologue des kernels de KuC
-            src = ("__kernel void sonde(__global long* o, long n, __global int* w, long nw, "
+            src = ((prelude_mul(mul) + "\n" if mul else "") +
+                   "__kernel void sonde(__global long* o, long n, __global int* w, long nw, "
                    "__global uchar* u, long nu) {\n"
                    "  long t = " + cv + "get_local_id(0); long bd = " + cv + "get_local_size(0);\n"
                    "  long bx = " + cv + "get_group_id(0); long g = bx * bd + t;\n"
-                   "  o[g] = 0 - g * (999 * " + cste + ");\n"
-                   "  o[8 + g] = (0 - g) * (1000 * " + cste + ");\n"
-                   "  o[16 + g] = (~t) * (~g);\n"
-                   "  o[24 + g] = ((long)u[g]) * (((long)w[g]) * " + cste + ");\n}\n")
+                   "  o[g] = 0 - " + M("g", "(999 * " + cste + ")") + ";\n"
+                   "  o[8 + g] = " + M("(0 - g)", "(1000 * " + cste + ")") + ";\n"
+                   "  o[16 + g] = " + M("(~t)", "(~g)") + ";\n"
+                   "  o[24 + g] = " + M("((long)u[g])", "(" + M("((long)w[g])", cste) + ")") + ";\n"
+                   "  long ab = g < 0 ? -g : g; long mn = (1000L < (1L - 65535L)) ? 1000L : (1L - 65535L);\n"
+                   "  o[32 + g] = " + M(M("ab", M("g", "g")), "mn") + ";\n"
+                   "  o[40 + g] = " + ("mc_shl(0 - g - 1, t + 1)" if mul else "(0 - g - 1) << (t + 1)") + ";\n"
+                   # cas « p136 » : un produit dont un facteur est un decalage d'une valeur tiree des numeros de thread
+                   "  long a1 = " + M("(g < 5L ? g : 5L)", "(~g)") + " + (g - (g - g));\n"
+                   "  o[48 + g] = " + M("(~(g ^ g))", "(" + ("mc_shl(a1, 9)" if mul else "(a1 << 9)") + ")") + ";\n}\n")
             try:
                 apres, _t = self.lancer('sonde', src, '', [('o', 'INT[]'), ('w', 'INT32[]'), ('u', 'UINT8[]')],
-                                     [[0] * 32, [-8] * 8, [72] * 8], (8, 1, 1), (4, 1, 1))
+                                     [[0] * 56, [-8] * 8, [72] * 8], (8, 1, 1), (4, 1, 1))
             except ErreurOpenCL:
                 return None
             o = apres[0]
-            if os.environ.get('KUC_AUTO_TEST') == 'voir':
-                print(f"  [AUTO-TEST] constantes opaques={cst} ids int={ids} -> {o}")
             g = range(8)
-            bon = (o[0:8] == [-999 * i for i in g] and o[8:16] == [-1000 * i for i in g]
-                   and o[16:24] == [(i % 4 + 1) * (i + 1) for i in g] and o[24:32] == [-576] * 8)
-            return bon, o
+            attendu = ([-999 * i for i in g], [-1000 * i for i in g], [(i % 4 + 1) * (i + 1) for i in g], [-576] * 8,
+                       [-65534 * i ** 3 for i in g], [-(i + 1) << (i % 4 + 1) for i in g],
+                       [-((min(i, 5) * (-i - 1) + i) << 9) for i in g])
+            faux = [k for k in range(7) if o[8 * k:8 * k + 8] != attendu[k]]
+            if os.environ.get('KUC_AUTO_TEST') in ('voir', 'voir+'):
+                print(f"  [AUTO-TEST] constantes opaques={cst} ids int={ids} calcul sur={mul or False} -> "
+                      + ("tout juste" if not faux else "FAUX : " + ", ".join(NOMS[k] for k in faux)))
+                if os.environ.get('KUC_AUTO_TEST') == 'voir+':
+                    print("    valeurs :", o)
+            return not faux, o
+
         r = essai(False, False)
         if r is None or r[0]:
             return None
-        bon, o = r
         # 1) numeros de thread lus en int ?   2) constantes opaques ?
-        for cst, ids in ((False, True), (True, False), (True, True)):
-            r2 = essai(cst, ids)
+        # 3) en dernier recours : produit et decalages 64 bits refaits en morceaux de 32 bits (KUC_CL_MUL=...),
+        #    avec plusieurs facons de couper un long en deux (voir MUL_VARIANTES) ; on garde la premiere qui passe tout.
+        combos = [(False, True, False), (True, False, False), (True, True, False)]
+        for variante in MUL_VARIANTES:
+            combos += [(False, False, variante), (False, True, variante)]
+        for cst, ids, mul in combos:
+            r2 = essai(cst, ids, mul)
             if r2 and r2[0]:
-                CONTOURNEMENTS['cst'], CONTOURNEMENTS['ids'] = cst, ids
+                CONTOURNEMENTS['cst'], CONTOURNEMENTS['ids'], CONTOURNEMENTS['mul'] = cst, ids, mul
                 self.avertissement = None
                 return None
         CONTOURNEMENTS['fiable'] = False
@@ -7006,6 +7191,181 @@ s = [0, 0, 0, 0]
 LAUNCH gagnant <<<1, 4>>> (s)
 PRINT s
 """),
+    'vie': ('le jeu de la vie : un planeur avance dans une grille (CONTINUE, grille 2D)', """\
+# Le jeu de la vie : une case est vivante (1) ou morte (0).
+# A chaque tour, chaque case regarde ses 8 voisines (un thread par case) :
+#   - une case vivante reste vivante avec 2 ou 3 voisines vivantes, sinon elle meurt ;
+#   - une case morte devient vivante avec exactement 3 voisines vivantes.
+# Ici, un " planeur " avance dans une grille de 6 x 6 (4 images : g0, g1, g2, g3). CONTINUE saute les voisines qui n'existent pas.
+KERNEL etape(INT[] a, INT[] b)
+    x = threadIdx.x
+    y = threadIdx.y
+    vivantes = 0
+    FOR dy = 0 - 1 UNTIL 2
+        FOR dx = 0 - 1 UNTIL 2
+            IF dx == 0 AND dy == 0
+                CONTINUE
+            END
+            nx = x + dx
+            ny = y + dy
+            IF nx < 0 OR nx > 5 OR ny < 0 OR ny > 5
+                CONTINUE
+            END
+            vivantes = vivantes + a[ny * 6 + nx]
+        END
+    END
+    moi = a[y * 6 + x]
+    IF moi == 1 AND (vivantes == 2 OR vivantes == 3)
+        b[y * 6 + x] = 1
+    ELSE IF moi == 0 AND vivantes == 3
+        b[y * 6 + x] = 1
+    ELSE
+        b[y * 6 + x] = 0
+    END
+END
+
+g0 = ZEROS(36)
+g1 = ZEROS(36)
+g2 = ZEROS(36)
+g3 = ZEROS(36)
+g0[1] = 1
+g0[8] = 1
+g0[12] = 1
+g0[13] = 1
+g0[14] = 1
+
+LAUNCH etape <<<1, (6, 6)>>> (g0, g1)
+LAUNCH etape <<<1, (6, 6)>>> (g1, g2)
+LAUNCH etape <<<1, (6, 6)>>> (g2, g3)
+
+PRINT "image 0"
+FOR r = 0 UNTIL 6
+    d = r * 6
+    PRINT g0[d]; g0[d + 1]; g0[d + 2]; g0[d + 3]; g0[d + 4]; g0[d + 5]
+END
+PRINT "image 1"
+FOR r = 0 UNTIL 6
+    d = r * 6
+    PRINT g1[d]; g1[d + 1]; g1[d + 2]; g1[d + 3]; g1[d + 4]; g1[d + 5]
+END
+PRINT "image 2"
+FOR r = 0 UNTIL 6
+    d = r * 6
+    PRINT g2[d]; g2[d + 1]; g2[d + 2]; g2[d + 3]; g2[d + 4]; g2[d + 5]
+END
+PRINT "image 3"
+FOR r = 0 UNTIL 6
+    d = r * 6
+    PRINT g3[d]; g3[d + 1]; g3[d + 2]; g3[d + 3]; g3[d + 4]; g3[d + 5]
+END
+"""),
+    'table': ('une table de multiplication, un thread par case (grille 2D)', """\
+# Une table de multiplication : un thread par case (ligne y, colonne x).
+# Grille 2D : l'indice dans le tableau est  y * largeur + x.
+KERNEL table(INT[] t)
+    x = threadIdx.x
+    y = threadIdx.y
+    t[y * 6 + x] = (x + 1) * (y + 1)
+END
+
+t = ZEROS(36)
+LAUNCH table <<<1, (6, 6)>>> (t)
+
+FOR ligne = 0 UNTIL 6
+    d = ligne * 6
+    PRINT t[d]; "\t"; t[d + 1]; "\t"; t[d + 2]; "\t"; t[d + 3]; "\t"; t[d + 4]; "\t"; t[d + 5]
+END
+"""),
+    'premiers': ('les nombres premiers de 2 a 40, un thread par nombre (BREAK)', """\
+# Quels nombres de 2 a 40 sont premiers ? Un thread teste un nombre.
+# BREAK : des qu'un diviseur est trouve, le thread arrete de chercher.
+KERNEL est_premier(INT[] ok)
+    n = threadIdx.x + 2
+    premier = 1
+    d = 2
+    WHILE d * d <= n
+        IF n % d == 0
+            premier = 0
+            BREAK
+        END
+        d = d + 1
+    END
+    ok[threadIdx.x] = premier
+END
+
+ok = ZEROS(39)
+LAUNCH est_premier <<<1, 39>>> (ok)
+
+PRINT "Les nombres premiers de 2 a 40 :"
+FOR i = 0 UNTIL 39
+    IF ok[i] == 1
+        PRINT i + 2
+    END
+END
+"""),
+    'collatz': ("la suite de Collatz : combien de pas jusqu'a 1 ? (WHILE et BREAK)", """\
+# La suite de Collatz : si n est pair on le divise par 2, sinon on calcule 3 n + 1.
+# On s'arrete quand on arrive a 1. Combien de pas pour chaque nombre de 1 a 16 ?
+# (Personne ne sait prouver que tous les nombres arrivent a 1 : essaie d'autres valeurs !)
+KERNEL pas(INT[] p)
+    n = threadIdx.x + 1
+    compte = 0
+    WHILE 1 == 1
+        IF n == 1
+            BREAK
+        END
+        IF n % 2 == 0
+            n = n / 2
+        ELSE
+            n = 3 * n + 1
+        END
+        compte = compte + 1
+    END
+    p[threadIdx.x] = compte
+END
+
+p = ZEROS(16)
+LAUNCH pas <<<1, 16>>> (p)
+PRINT "pas pour 1, 2, 3 ... 16 :"
+PRINT p
+"""),
+    'mandelbrot': ("l'ensemble de Mandelbrot en entiers : un thread par point (WHILE et BREAK)", """\
+# L'ensemble de Mandelbrot, en entiers : les nombres a virgule sont ecrits en « milliemes » (1000 = 1,0).
+# Pour chaque point c = (cx, cy) on repete  z = z * z + c  en partant de z = 0.
+# Si z s'eloigne trop (|z|^2 > 4), le point est « dehors » : BREAK arrete le calcul de ce thread tout de suite.
+# On affiche le nombre de tours fait, de 0 a 9 (9 = jamais sorti, donc « dedans »).
+# Un thread par point d'une image de 30 colonnes x 12 lignes.
+# Lance avec : python kuc.py exemples/mandelbrot.kuc
+KERNEL mandelbrot(INT[] image)
+    px = threadIdx.x
+    py = threadIdx.y
+    cx = px * 3300 / 29 - 2300
+    cy = py * 2400 / 11 - 1200
+    zx = 0
+    zy = 0
+    tours = 0
+    WHILE tours < 9
+        zx2 = zx * zx / 1000
+        zy2 = zy * zy / 1000
+        IF zx2 + zy2 > 4000
+            BREAK
+        END
+        nouveau_zx = zx2 - zy2 + cx
+        zy = 2 * zx * zy / 1000 + cy
+        zx = nouveau_zx
+        tours = tours + 1
+    END
+    image[py * 30 + px] = tours
+END
+
+image = ZEROS(360)
+LAUNCH mandelbrot <<<1, (30, 12)>>> (image)
+
+FOR ligne = 0 UNTIL 12
+    d = ligne * 30
+    PRINT image[d]; " "; image[d + 1]; " "; image[d + 2]; " "; image[d + 3]; " "; image[d + 4]; " "; image[d + 5]; " "; image[d + 6]; " "; image[d + 7]; " "; image[d + 8]; " "; image[d + 9]; " "; image[d + 10]; " "; image[d + 11]; " "; image[d + 12]; " "; image[d + 13]; " "; image[d + 14]; " "; image[d + 15]; " "; image[d + 16]; " "; image[d + 17]; " "; image[d + 18]; " "; image[d + 19]; " "; image[d + 20]; " "; image[d + 21]; " "; image[d + 22]; " "; image[d + 23]; " "; image[d + 24]; " "; image[d + 25]; " "; image[d + 26]; " "; image[d + 27]; " "; image[d + 28]; " "; image[d + 29]
+END
+"""),
 }
 
 
@@ -7131,6 +7491,11 @@ def main(argv):
     if not fichiers:
         print(f"Demos conformes a ce qui est attendu : {conformes}/{len(sources)}")
     return 0 if conformes == len(sources) else 1
+
+
+def console():
+    """Point d'entree de la commande `kuc` quand KuC est installe avec pip."""
+    sys.exit(main(sys.argv[1:]))
 
 
 if __name__ == '__main__':
