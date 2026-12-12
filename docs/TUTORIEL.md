@@ -154,7 +154,7 @@ Tu sais écrire une consigne, la lancer, partager un tableau blanc et éviter un
 
 - [**Tutoriel 2**](TUTORIEL_2.md) : `ATOMIC`, `SYNC`, `SHARED`, les warps et les grilles 2D, chacun présenté par **le problème qu'il résout**.
 - [**La bibliothèque**](BIBLIOTHEQUE.md) : le mode d'emploi de chaque `IMPORT`, avec un exemple pour chacun.
-- `python kuc.py --exemples` écrit 24 exemples dans `exemples/`, du plus simple au plus complexe.
+- `python kuc.py --exemples` écrit 25 exemples dans `exemples/`, du plus simple au plus complexe.
 - `python kuc.py --aide` (ou `--help`, ou `-h`) liste les commandes.
 - `python kuc.py --c addition.kuc` : le même programme, traduit en C (plus rapide sur de gros tableaux).
 - `python kuc.py --comparer addition.kuc` : vérifie que l'émulateur et le C donnent le **même** résultat.

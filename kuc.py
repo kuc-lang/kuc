@@ -25,6 +25,17 @@ POUR APPRENDRE (dans le dossier docs/ du depot)
     TUTORIEL.md (10 minutes), TUTORIEL_2.md (ATOMIC, SYNC, SHARED, warps, grilles 2D), BIBLIOTHEQUE.md (les IMPORT),
     GLOSSAIRE.md (chaque mot), GUIDE_KUC.md (tout le langage)
 
+NOUVEAUTES v2.31 (textes plus faciles, honnetete sur les GPU de telephone, coloration, un exemple FLOAT32)
+    Textes : « ligne = ligne + " " » et « PRINT "[" + ligne + "]" » marchent (un texte entre guillemets s'ajoute avec +) ;
+    un texte dans un kernel donne un message clair.
+    GPU de telephone : sur l'Adreno 506, le compilateur de l'appareil calcule faux certains entiers 64 bits d'une facon
+    qui depend de la forme du programme ; l'auto-test (13 cas, KUC_AUTO_TEST=voir) applique un contournement s'il en
+    trouve un qui passe, MAIS un auto-test reussi ne garantit rien pour un autre programme : utilise toujours
+    --opencl-reel (compare a l'emulateur) et prefere INT32 / FLOAT32. Details : docs/GPU_TELEPHONE.md.
+    KUC_CL_DIV=soft (division sans « / » 64 bits) et KUC_CL_ADD=oui (essai) existent, a la main.
+    mandelbrot_float32 : l'ensemble de Mandelbrot avec de vrais nombres a virgule (FLOAT32), les 4 regles a retenir.
+    docs/editeurs : grammaire de coloration (VS Code, Sublime Text) pour les fichiers .kuc.
+
 NOUVEAUTES v2.30 (GPU de telephone : l'Adreno 506 calcule maintenant juste)
     L'auto-test essaie plusieurs facons de refaire les produits et decalages 64 bits ; sur l'Adreno 506 d'un Huawei, la
     variante « mem » donne exactement les memes resultats que l'emulateur (3 cas qui divergeaient ; 2 series de 300
@@ -352,7 +363,7 @@ import tempfile
 import time
 from pprint import pprint
 
-VERSION = "2.30"
+VERSION = "2.31"
 PRAGMAS_CONNUS = ('unsafe',)
 ATOMIQUES = ('ATOMIC_ADD', 'ATOMIC_MIN', 'ATOMIC_MAX')
 # Fonctions de warp : x = WARP_SUM(v). Nom -> nombre d'arguments. Une operation de warp est une
@@ -836,10 +847,15 @@ class Parser:
         """Un texte entre guillemets (\\n = retour a la ligne, \\t = tabulation), ou une expression."""
         t = self.peek()
         if t[0] == 'TEXTE':
-            self.avancer()
-            corps = re.sub(r'\\(.)', lambda m: self.ECHAPPEMENTS.get(m.group(1), m.group(0)), t[1][1:-1])
-            return ('str', corps)
+            if self.i + 1 < len(self.tokens) and self.tokens[self.i + 1][1] == '+':        # "a" + x : un texte suivi d'une addition de textes
+                return self.expr()
+            return self.texte_litteral()
         return self.expr()
+
+    def texte_litteral(self):
+        t = self.avancer()
+        corps = re.sub(r'\\(.)', lambda m: self.ECHAPPEMENTS.get(m.group(1), m.group(0)), t[1][1:-1])
+        return ('str', corps)
 
     def instruction(self):
         t = self.peek()
@@ -1084,6 +1100,8 @@ class Parser:
         if t[0] == 'MOT_CLE' and t[1] in OPS_WARP:
             raise self.erreur(f"{t[1]} s'ecrit seul, a droite d'une variable : "
                               f"x = {t[1]}(...)", t)
+        if t[0] == 'TEXTE':                       # "abc" comme operande d'un « + » de textes (programme principal)
+            return self.texte_litteral()
         if t[0] == 'NOMBRE':
             self.avancer()
             txt = t[1].lower()
@@ -1549,6 +1567,9 @@ class VerificateurTypes:
             op = e[1]
             tg, g2 = self.expr(e[2], pos)
             td, d2 = self.expr(e[3], pos)
+            if 'STR' in (tg, td):
+                raise self.err("un texte ne s'utilise pas dans un kernel : le kernel calcule des nombres, "
+                               "c'est le programme principal qui fabrique et affiche les textes", pos)
             self.scalaire(tg, pos)
             self.scalaire(td, pos)
             noeud = ('bin', op, g2, d2, e[4])
@@ -2519,6 +2540,20 @@ MUL_CORPS = r'''static inline long mc_mul(long a, long b) {
     uint hi = mul_hi(al, bl) + al * bh + ah * bl;
     return mc_mk(lo, hi);
 }
+/* Somme et difference 64 bits refaites en deux moities de 32 bits avec retenue (KUC_CL_ADD) : mesure sur Adreno 506,
+   « 11 - y » (y = numero de thread) valait 4294967295 au lieu de -1 : le compilateur croyait la moitie haute nulle. */
+static inline long mc_add(long a, long b) {
+    uint al = mc_lo(a), ah = mc_hi(a), bl = mc_lo(b), bh = mc_hi(b);
+    uint lo = al + bl;
+    uint hi = ah + bh + (lo < al ? 1u : 0u);
+    return mc_mk(lo, hi);
+}
+static inline long mc_sub(long a, long b) {
+    uint al = mc_lo(a), ah = mc_hi(a), bl = mc_lo(b), bh = mc_hi(b);
+    uint lo = al - bl;
+    uint hi = ah - bh - (al < bl ? 1u : 0u);
+    return mc_mk(lo, hi);
+}
 /* Decalages 64 bits « surs » : seulement des decalages 32 bits. n est dans 0..63. */
 static inline long mc_shl(long a, long b) {
     uint al = mc_lo(a), ah = mc_hi(a), n = (uint)b & 63u, hi, lo;
@@ -2542,6 +2577,16 @@ MUL_ORDRE = ('mem', 'sur', 'signe', 'vect')
 
 def prelude_mul(variante):
     return MUL_VARIANTES[variante] + "\n" + MUL_CORPS
+
+
+def _add_mode():
+    """Somme et difference 64 bits « surs » (mc_add / mc_sub) : KUC_CL_ADD=oui|non, sinon l'auto-test."""
+    v = os.environ.get('KUC_CL_ADD', '')
+    if v in ('non', 'off', '0'):
+        return False
+    if v in ('oui', '1', 'tout', 'on'):
+        return True
+    return bool(CONTOURNEMENTS.get('add'))
 
 
 def _mul_mode():
@@ -2679,7 +2724,58 @@ static void lire(void* p, size_t n, FILE* f) {
 # Contournements de compilateurs de GPU qui calculent mal certains entiers 64 bits (constatee sur Adreno 506 :
 # « long negatif x constante ecrite dans le programme »). Decides a l'ouverture de l'appareil par une
 # mini-sonde (HoteOpenCL.sonde), ou forces a la main : KUC_CL_CST=opaque|non, KUC_CL_IDS=int|non, KUC_CL_MUL=sur|non.
-CONTOURNEMENTS = {'cst': False, 'ids': False, 'mul': False, 'fiable': True}
+CONTOURNEMENTS = {'cst': False, 'ids': False, 'mul': False, 'div': False, 'add': False, 'fiable': True}
+
+
+# Division 64 bits « sure » (v2.31). Mesure sur un Adreno 506 : « (a * a) / 1000 » avec une constante au diviseur
+# rend une unite de moins quand la division tombe juste. Contournement choisi par l'auto-test :
+#   'soft'   : division refaite avec des decalages et des soustractions (aucun « / » 64 bits) : lente, mais sure
+#              (mesure : le raytracer officiel est exact avec elle sur l'Adreno 506).
+#   'opaque' : le diviseur passe par une valeur inconnue du compilateur (x / (1000 + MC_Z), MC_Z vaut 0).
+#              MESURE : passe la sonde mais le raytracer reste faux -> n'est PAS essaye par l'auto-test ;
+#              reste disponible a la main (KUC_CL_DIV=opaque) pour experimenter.
+DIV_ORDRE = ('soft',)
+DIV_PRELUDES = {
+    'opaque': "#define MC_Z ((long)(get_work_dim() >> 7))",
+    'soft': r'''static inline ulong mc_udiv(ulong n, ulong d, ulong* rem) {
+    ulong q = 0UL, r = 0UL;
+    for (int i = 63; i >= 0; i--) {
+        ulong carry = r >> 63;
+        r = (r << 1) | ((n >> (uint)i) & 1UL);
+        if (carry != 0UL || r >= d) { r = r - d; q = q | (1UL << (uint)i); }
+    }
+    *rem = r;
+    return q;
+}
+static inline long mc_div(long a, long b) {
+    ulong ua = a < 0 ? (ulong)0 - (ulong)a : (ulong)a;
+    ulong ub = b < 0 ? (ulong)0 - (ulong)b : (ulong)b;
+    ulong r;
+    ulong q = mc_udiv(ua, ub, &r);
+    return ((a < 0) != (b < 0)) ? (long)((ulong)0 - q) : (long)q;
+}
+static inline long mc_mod(long a, long b) {
+    ulong ua = a < 0 ? (ulong)0 - (ulong)a : (ulong)a;
+    ulong ub = b < 0 ? (ulong)0 - (ulong)b : (ulong)b;
+    ulong r;
+    ulong q = mc_udiv(ua, ub, &r);
+    return a < 0 ? (long)((ulong)0 - r) : (long)r;
+}''',
+}
+
+
+def prelude_div(variante):
+    return DIV_PRELUDES[variante]
+
+
+def _div_mode():
+    """Variante de division 64 bits « sure » a utiliser (nom) ou None : KUC_CL_DIV=non|opaque|soft, sinon l'auto-test."""
+    v = os.environ.get('KUC_CL_DIV', '')
+    if v in ('non', 'off', '0'):
+        return None
+    if v in DIV_PRELUDES:
+        return v
+    return CONTOURNEMENTS['div'] or None
 
 
 def _contournement(nom, env):
@@ -2848,6 +2944,8 @@ class GenerateurOpenCL(GenerateurC):
         if g == 'un':
             x, t = self.ex(e[2], pos)
             if e[1] == '-':
+                if t == 'INT' and _add_mode():
+                    return f"mc_sub(0L, {x})", t
                 return f"(-({x}))", t
             if e[1] == '~':
                 return f"(~({x}))", 'INT'
@@ -2863,8 +2961,14 @@ class GenerateurOpenCL(GenerateurC):
                 return f"((long)({self.vrai(lc, lt)} {c_op} {self.vrai(rc, rt)}))", 'INT'
             if op in VerificateurTypes.COMPARAISONS:
                 return f"((long)(({lc}) {op} ({rc})))", 'INT'
+            if op in ('/', '%') and self.res(lt, rt) == 'INT' and _div_mode():
+                if _div_mode() == 'soft':
+                    return f"{'mc_div' if op == '/' else 'mc_mod'}({lc}, {rc})", 'INT'
+                return f"(({lc}) {op} (({rc}) + MC_Z))", 'INT'
             if op == '*' and self.res(lt, rt) == 'INT' and _mul_mode():
                 return f"mc_mul({lc}, {rc})", 'INT'
+            if op in ('+', '-') and self.res(lt, rt) == 'INT' and _add_mode():
+                return f"{'mc_add' if op == '+' else 'mc_sub'}({lc}, {rc})", 'INT'
             if op in ('<<', '>>') and self.res(lt, rt) == 'INT' and _mul_mode():
                 return f"{'mc_shl' if op == '<<' else 'mc_shr'}({lc}, {rc})", 'INT'
             if op == '*' and _contournement('cst', 'KUC_CL_CST') and self.res(lt, rt) == 'INT':
@@ -3182,8 +3286,12 @@ class GenerateurOpenCL(GenerateurC):
         prelude = OCL_PRELUDE
         if 'MC_UN' in tout:
             prelude += "\n#define MC_UN ((long)(get_work_dim() >> 7) + 1L)"
-        if 'mc_mul(' in tout or 'mc_shl(' in tout or 'mc_shr(' in tout:
-            prelude += "\n" + prelude_mul(_mul_mode() or 'sur')
+        if any(m in tout for m in ('mc_mul(', 'mc_shl(', 'mc_shr(', 'mc_add(', 'mc_sub(')):
+            prelude += "\n" + prelude_mul(_mul_mode() or ('mem' if _add_mode() else 'sur'))
+        if 'MC_Z' in tout:
+            prelude += "\n" + prelude_div('opaque')
+        if 'mc_div(' in tout or 'mc_mod(' in tout:
+            prelude += "\n" + prelude_div('soft')
         if 'mc_min_f' in tout or 'mc_max_f' in tout:
             prelude += "\n" + OCL_PRELUDE_F
         if 'mc_min_g' in tout or 'mc_max_g' in tout:
@@ -6003,17 +6111,45 @@ class HoteOpenCL:
             return self.avertissement
         self.sonde_faite = True
         NOMS = ("entier x constante", "negatif x constante", "(~t) x (~g)", "uchar x int", "produit x constante repliee",
-                "decalage d'un negatif", "produit d'un decalage")
+                "decalage d'un negatif", "produit d'un decalage", "division par une constante",
+                "division d'un negatif et modulo", "division par une variable",
+                "distance au carre / 1000 (raytracer)", "luminosite 10 - d/250 et d/70", "racine entiere par la methode de Newton")
 
-        def essai(cst, ids, mul=False):
+        def td(a, b):          # division qui tronque vers zero, comme KuC et le C
+            q = abs(a) // abs(b)
+            return q if (a >= 0) == (b > 0) else -q
+
+        def ray(i):            # valeurs attendues des motifs du raytracer (calcul exact en Python)
+            rx, ry = (i - 22) * 100, (11 - i) * 200
+            d1 = td((rx + 500) ** 2, 1000) + td(ry * ry, 1000)
+            d2 = td((rx - 800) ** 2, 1000) + td((ry + 200) ** 2, 1000)
+            return d1 + d2, (10 - td(d1, 250)) + 100 * (10 - td(d2, 70))
+
+        def essai(cst, ids, mul=False, div=False, add=False):
             cv = "(long)(int)" if ids else "(long)"
             cste = "((long)(get_work_dim() >> 7) + 1L)" if cst else "1L"
+
             def M(x, y):
                 return f"mc_mul({x}, {y})" if mul else f"(({x}) * ({y}))"
+
+            def D(x, y):
+                if div == 'soft':
+                    return f"mc_div({x}, {y})"
+                return f"(({x}) / (({y}) + MC_Z))" if div else f"(({x}) / ({y}))"
+
+            def R(x, y):
+                if div == 'soft':
+                    return f"mc_mod({x}, {y})"
+                return f"(({x}) % (({y}) + MC_Z))" if div else f"(({x}) % ({y}))"
             # meme facon de lire les numeros de thread que le prologue des kernels de KuC
-            src = ((prelude_mul(mul) + "\n" if mul else "") +
+            def AD(x, y):
+                return f"mc_add({x}, {y})" if add else f"(({x}) + ({y}))"
+
+            def SU(x, y):
+                return f"mc_sub({x}, {y})" if add else f"(({x}) - ({y}))"
+            src = ((prelude_mul(mul) + "\n" if mul else "") + (prelude_div(div) + "\n" if div else "") +
                    "__kernel void sonde(__global long* o, long n, __global int* w, long nw, "
-                   "__global uchar* u, long nu) {\n"
+                   "__global uchar* u, long nu, __global int* dv, long ndv, __global int* dd, long ndd) {\n"
                    "  long t = " + cv + "get_local_id(0); long bd = " + cv + "get_local_size(0);\n"
                    "  long bx = " + cv + "get_group_id(0); long g = bx * bd + t;\n"
                    "  o[g] = 0 - " + M("g", "(999 * " + cste + ")") + ";\n"
@@ -6025,20 +6161,43 @@ class HoteOpenCL:
                    "  o[40 + g] = " + ("mc_shl(0 - g - 1, t + 1)" if mul else "(0 - g - 1) << (t + 1)") + ";\n"
                    # cas « p136 » : un produit dont un facteur est un decalage d'une valeur tiree des numeros de thread
                    "  long a1 = " + M("(g < 5L ? g : 5L)", "(~g)") + " + (g - (g - g));\n"
-                   "  o[48 + g] = " + M("(~(g ^ g))", "(" + ("mc_shl(a1, 9)" if mul else "(a1 << 9)") + ")") + ";\n}\n")
+                   "  o[48 + g] = " + M("(~(g ^ g))", "(" + ("mc_shl(a1, 9)" if mul else "(a1 << 9)") + ")") + ";\n"
+                   # divisions (v2.31) : constante qui tombe juste, negatif et modulo, diviseur lu en memoire
+                   "  long x = (long)dv[g];\n"
+                   "  o[56 + g] = " + D("x", "1000L") + " + " + D("x", "250L") + ";\n"
+                   "  o[64 + g] = " + D("(0L - x)", "250L") + " + " + R("(0L - x - 7L)", "1000L") + ";\n"
+                   "  o[72 + g] = " + D("x", "((long)dd[g])") + " + " + R("(x + 5L)", "((long)dd[g])") + ";\n"
+                   # (v2.31, mesure sur Adreno 506) les motifs du raytracer : somme de « (d * d) / 1000 », « 10 - d / 250 »,
+                   # « d / 70 », puis une racine entiere par la methode de Newton (diviseur variable dans une boucle)
+                   "  long rx = " + M(SU("g", "22L"), "100L") + "; long ry = " + M(SU("11L", "g"), "200L") + ";\n"
+                   "  long dx1 = " + AD("rx", "500L") + "; long dx2 = " + SU("rx", "800L") + "; long dy2 = " + AD("ry", "200L") + ";\n"
+                   "  long ds1 = " + AD(D(M("dx1", "dx1"), "1000L"), D(M("ry", "ry"), "1000L")) + ";\n"
+                   "  long ds2 = " + AD(D(M("dx2", "dx2"), "1000L"), D(M("dy2", "dy2"), "1000L")) + ";\n"
+                   "  o[80 + g] = " + AD("ds1", "ds2") + ";\n"
+                   "  o[88 + g] = " + AD(SU("10L", D("ds1", "250L")), M("100L", SU("10L", D("ds2", "70L")))) + ";\n"
+                   "  long nn = (long)dv[g]; long xq = nn; long yq = " + D("(xq + 1L)", "2L") + ";\n"
+                   "  while (yq < xq) { xq = yq; yq = " + D("(xq + " + D("nn", "xq") + ")", "2L") + "; }\n"
+                   "  o[96 + g] = xq;\n}\n")
+            nums = [1960000 + 1000 * i for i in range(8)]
             try:
-                apres, _t = self.lancer('sonde', src, '', [('o', 'INT[]'), ('w', 'INT32[]'), ('u', 'UINT8[]')],
-                                     [[0] * 56, [-8] * 8, [72] * 8], (8, 1, 1), (4, 1, 1))
+                apres, _t = self.lancer('sonde', src, '', [('o', 'INT[]'), ('w', 'INT32[]'), ('u', 'UINT8[]'),
+                                                           ('dv', 'INT32[]'), ('dd', 'INT32[]')],
+                                     [[0] * 104, [-8] * 8, [72] * 8, nums, [1000] * 8], (8, 1, 1), (4, 1, 1))
             except ErreurOpenCL:
                 return None
             o = apres[0]
             g = range(8)
             attendu = ([-999 * i for i in g], [-1000 * i for i in g], [(i % 4 + 1) * (i + 1) for i in g], [-576] * 8,
                        [-65534 * i ** 3 for i in g], [-(i + 1) << (i % 4 + 1) for i in g],
-                       [-((min(i, 5) * (-i - 1) + i) << 9) for i in g])
-            faux = [k for k in range(7) if o[8 * k:8 * k + 8] != attendu[k]]
+                       [-((min(i, 5) * (-i - 1) + i) << 9) for i in g],
+                       [td(x, 1000) + td(x, 250) for x in nums],
+                       [td(-x, 250) + (-x - 7 - 1000 * td(-x - 7, 1000)) for x in nums],
+                       [td(x, 1000) + (x + 5 - 1000 * td(x + 5, 1000)) for x in nums],
+                       [ray(i)[0] for i in g], [ray(i)[1] for i in g], [math.isqrt(x) for x in nums])
+            faux = [k for k in range(13) if o[8 * k:8 * k + 8] != attendu[k]]
             if os.environ.get('KUC_AUTO_TEST') in ('voir', 'voir+'):
-                print(f"  [AUTO-TEST] constantes opaques={cst} ids int={ids} calcul sur={mul or False} -> "
+                print(f"  [AUTO-TEST] constantes opaques={cst} ids int={ids} calcul sur={mul or False} "
+                      f"division={div or False} somme sure={add} -> "
                       + ("tout juste" if not faux else "FAUX : " + ", ".join(NOMS[k] for k in faux)))
                 if os.environ.get('KUC_AUTO_TEST') == 'voir+':
                     print("    valeurs :", o)
@@ -6048,15 +6207,24 @@ class HoteOpenCL:
         if r is None or r[0]:
             return None
         # 1) numeros de thread lus en int ?   2) constantes opaques ?
-        # 3) en dernier recours : produit et decalages 64 bits refaits en morceaux de 32 bits (KUC_CL_MUL=...),
-        #    avec plusieurs facons de couper un long en deux (voir MUL_VARIANTES) ; on garde la premiere qui passe tout.
-        combos = [(False, True, False), (True, False, False), (True, True, False)]
+        # 3) produit et decalages 64 bits refaits en morceaux de 32 bits (KUC_CL_MUL=...), avec plusieurs facons de
+        #    couper un long en deux (voir MUL_VARIANTES) ;   4) (v2.31) division 64 bits « sure » (KUC_CL_DIV=...).
+        #    On garde la premiere combinaison qui passe tout.
+        combos = [(False, True, False, False), (True, False, False, False), (True, True, False, False)]
         for variante in MUL_ORDRE:
-            combos += [(False, False, variante), (False, True, variante)]
-        for cst, ids, mul in combos:
-            r2 = essai(cst, ids, mul)
+            combos += [(False, False, variante, False), (False, True, variante, False)]
+        for dv in DIV_ORDRE:
+            for variante in (False, *MUL_ORDRE):
+                combos += [(False, False, variante, dv), (False, True, variante, dv)]
+        # KUC_CL_ADD (somme et difference refaites en morceaux de 32 bits) n'est PAS essaye ici : mesure sur Adreno 506,
+        # il ne repare rien de fiable (les resultats changent d'un programme a l'autre) ; reste manuel, pour experimenter.
+        for combo in combos:
+            cst, ids, mul, div = combo[:4]
+            add = len(combo) > 4
+            r2 = essai(cst, ids, mul, div, add)
             if r2 and r2[0]:
-                CONTOURNEMENTS['cst'], CONTOURNEMENTS['ids'], CONTOURNEMENTS['mul'] = cst, ids, mul
+                CONTOURNEMENTS['cst'], CONTOURNEMENTS['ids'] = cst, ids
+                CONTOURNEMENTS['mul'], CONTOURNEMENTS['div'], CONTOURNEMENTS['add'] = mul, div, add
                 self.avertissement = None
                 return None
         CONTOURNEMENTS['fiable'] = False
@@ -7455,6 +7623,48 @@ LAUNCH rayons <<<1, (44, 22)>>> (sph, image)
 FOR ligne = 0 UNTIL 22
     d = ligne * 44
     PRINT CAR(rampe, image[d]); CAR(rampe, image[d + 1]); CAR(rampe, image[d + 2]); CAR(rampe, image[d + 3]); CAR(rampe, image[d + 4]); CAR(rampe, image[d + 5]); CAR(rampe, image[d + 6]); CAR(rampe, image[d + 7]); CAR(rampe, image[d + 8]); CAR(rampe, image[d + 9]); CAR(rampe, image[d + 10]); CAR(rampe, image[d + 11]); CAR(rampe, image[d + 12]); CAR(rampe, image[d + 13]); CAR(rampe, image[d + 14]); CAR(rampe, image[d + 15]); CAR(rampe, image[d + 16]); CAR(rampe, image[d + 17]); CAR(rampe, image[d + 18]); CAR(rampe, image[d + 19]); CAR(rampe, image[d + 20]); CAR(rampe, image[d + 21]); CAR(rampe, image[d + 22]); CAR(rampe, image[d + 23]); CAR(rampe, image[d + 24]); CAR(rampe, image[d + 25]); CAR(rampe, image[d + 26]); CAR(rampe, image[d + 27]); CAR(rampe, image[d + 28]); CAR(rampe, image[d + 29]); CAR(rampe, image[d + 30]); CAR(rampe, image[d + 31]); CAR(rampe, image[d + 32]); CAR(rampe, image[d + 33]); CAR(rampe, image[d + 34]); CAR(rampe, image[d + 35]); CAR(rampe, image[d + 36]); CAR(rampe, image[d + 37]); CAR(rampe, image[d + 38]); CAR(rampe, image[d + 39]); CAR(rampe, image[d + 40]); CAR(rampe, image[d + 41]); CAR(rampe, image[d + 42]); CAR(rampe, image[d + 43])
+END
+"""),
+    'mandelbrot_float32': ("Mandelbrot avec de vrais nombres a virgule : FLOAT32 et ses 4 regles", """\
+# Mandelbrot avec de VRAIS nombres a virgule (FLOAT32), le meme dessin que la version en entiers.
+# FLOAT32 = reel sur 32 bits : c'est ce que savent faire tous les GPU de telephone (meme sans « double »).
+# Les 4 regles a retenir pour un kernel FLOAT32 :
+#   1. Le kernel declare ses types :  KERNEL mandel(INT[] image)   (INT[], FLOAT32[], INT, FLOAT32...)
+#   2. Un nombre ecrit avec une virgule (0.1) est un FLOAT (64 bits). Pour rester en 32 bits on l'enveloppe :
+#      FLOAT32(0.1).  Melanger FLOAT32 et FLOAT donnerait du FLOAT (64 bits) : le GPU de ton telephone refuserait.
+#   3. Un entier se convertit a la main :  FLOAT32(px).  (KuC ne le fait pas en silence.)
+#   4. Une valeur a virgule redevient un entier avec INT(x) (elle est tronquee vers zero).
+# Lance :  python kuc.py mandelbrot_float32.kuc            (emulateur)
+#          python kuc.py mandelbrot_float32.kuc --opencl-reel   (sur le GPU : un petit ecart est normal en FLOAT32)
+KERNEL mandel32(INT[] image)
+    px = threadIdx.x
+    py = threadIdx.y
+    cx = FLOAT32(px) * FLOAT32(0.11) - FLOAT32(2.2)
+    cy = FLOAT32(py) * FLOAT32(0.22) - FLOAT32(1.2)
+    zx = FLOAT32(0.0)
+    zy = FLOAT32(0.0)
+    tours = 0
+    WHILE tours < 9
+        zx2 = zx * zx
+        zy2 = zy * zy
+        IF zx2 + zy2 > FLOAT32(4.0)
+            BREAK
+        END
+        nouveau = zx2 - zy2 + cx
+        zy = FLOAT32(2.0) * zx * zy + cy
+        zx = nouveau
+        tours = tours + 1
+    END
+    image[py * 30 + px] = tours
+END
+
+image = ZEROS(360)
+LAUNCH mandel32 <<<1, (30, 12)>>> (image)
+
+rampe = " .:-=+*#%@"
+FOR ligne = 0 UNTIL 12
+    d = ligne * 30
+    PRINT CAR(rampe, image[d]); CAR(rampe, image[d + 1]); CAR(rampe, image[d + 2]); CAR(rampe, image[d + 3]); CAR(rampe, image[d + 4]); CAR(rampe, image[d + 5]); CAR(rampe, image[d + 6]); CAR(rampe, image[d + 7]); CAR(rampe, image[d + 8]); CAR(rampe, image[d + 9]); CAR(rampe, image[d + 10]); CAR(rampe, image[d + 11]); CAR(rampe, image[d + 12]); CAR(rampe, image[d + 13]); CAR(rampe, image[d + 14]); CAR(rampe, image[d + 15]); CAR(rampe, image[d + 16]); CAR(rampe, image[d + 17]); CAR(rampe, image[d + 18]); CAR(rampe, image[d + 19]); CAR(rampe, image[d + 20]); CAR(rampe, image[d + 21]); CAR(rampe, image[d + 22]); CAR(rampe, image[d + 23]); CAR(rampe, image[d + 24]); CAR(rampe, image[d + 25]); CAR(rampe, image[d + 26]); CAR(rampe, image[d + 27]); CAR(rampe, image[d + 28]); CAR(rampe, image[d + 29])
 END
 """),
 }

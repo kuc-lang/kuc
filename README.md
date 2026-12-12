@@ -30,6 +30,7 @@ KuC ne cherche pas (encore) à égaler la vitesse de CUDA sur du matériel haut 
 ## Tu débutes ? Commence ici
 
 1. [docs/TUTORIEL.md](docs/TUTORIEL.md) : ton premier programme, en 10 minutes, sans rien connaître des GPU.
+   (English readers: [docs/QUICKSTART_EN.md](docs/QUICKSTART_EN.md), a one-page quick start.)
 2. [docs/TUTORIEL_2.md](docs/TUTORIEL_2.md) : `ATOMIC`, `SYNC`, `SHARED`, les warps et les grilles 2D, chacun par **le problème qu'il résout**.
 3. [docs/BIBLIOTHEQUE.md](docs/BIBLIOTHEQUE.md) : le mode d'emploi de chaque `IMPORT`, un exemple par module.
 4. [docs/GLOSSAIRE.md](docs/GLOSSAIRE.md) : chaque mot de KuC expliqué. [docs/GUIDE_KUC.md](docs/GUIDE_KUC.md) : le guide complet du langage.
@@ -50,7 +51,7 @@ python kuc.py --aide                 # les commandes (aussi --help, -h) ; --nouv
 
 Il faut Python 3.11+ (testé sur 3.11, 3.12, 3.13) ; `gcc` est optionnel (pour `--c`), une bibliothèque OpenCL aussi (pour `--opencl-reel`). **Aucune dépendance.** Pour avoir la commande `kuc` partout : `pip install kuc` (puis `kuc --version`, `kuc exemples/addition.kuc`) ; sinon, un seul fichier : `kuc.py`.
 
-## Ce qui marche aujourd'hui (v2.30)
+## Ce qui marche aujourd'hui (v2.31)
 
 | Domaine | État |
 |---|---|
@@ -59,11 +60,11 @@ Il faut Python 3.11+ (testé sur 3.11, 3.12, 3.13) ; `gcc` est optionnel (pour `
 | Générateur C | kernels typés, OpenMP, `--comparer` contre l'émulateur |
 | Générateur OpenCL | OpenCL C 1.2 ; simulateur CPU intégré ; hôte OpenCL réel en `ctypes` (aucune dépendance) |
 | Bibliothèque | `histogrammes`, `images`, `maths`, `matrices` (dont produit en tuiles), `reductions`, `statistiques`, `tableaux`, `tri`, `vecteurs` |
-| Tests | 330 tests, fuzzer émulateur/C/OpenCL |
+| Tests | 333 tests, fuzzer émulateur/C/OpenCL |
 
 **Validé sur un vrai GPU** (Tesla T4, OpenCL 3.0 via Colab) : plus de 110 kernels (bibliothèque, démos, exemples, programmes aléatoires) donnent exactement les mêmes résultats que l'émulateur.
 
-**Sur un GPU de téléphone** (Qualcomm Adreno 506, essayé avec un seul appareil) : les kernels de la bibliothèque et des exemples donnent les mêmes résultats que l'émulateur, mais le compilateur OpenCL de cet appareil calcule faux certains produits d'entiers 64 bits. KuC le détecte à la première ouverture de l'appareil (auto-test) et le contourne : sur cet appareil, les cas qui divergeaient donnent maintenant exactement le résultat de l'émulateur (mesuré sur un seul téléphone, 2 graines de fuzz sans divergence). Sur un GPU autre que ceux-là, rien n'est mesuré : `--opencl-reel` compare toujours le résultat à l'émulateur et signale une `DIVERGENCE`, ne te fie jamais à un GPU sans cette comparaison. Les rapports sur d'autres appareils (Mali, PowerVR, autres Adreno) sont précieux : voir le modèle « Rapport GPU » des *issues*.
+**Sur un GPU de téléphone** (Qualcomm Adreno 506, mesuré sur un seul téléphone) : mandelbrot, sobel et plusieurs kernels de la bibliothèque et des exemples donnent exactement les mêmes résultats que l'émulateur, mais le compilateur OpenCL de cet appareil calcule **faux des entiers 64 bits, d'une façon qui dépend de la forme du programme** : le raytracer des exemples y donne des résultats faux. KuC détecte une partie de ces défauts à la première ouverture de l'appareil (auto-test) et applique un contournement, mais **un auto-test réussi ne garantit rien pour un autre programme**. Sur un GPU de téléphone, ne te fie jamais à un résultat sans `--opencl-reel`, qui compare à l'émulateur et signale une `DIVERGENCE` ; préfère `INT32` et `FLOAT32`. Détails mesurés : [docs/GPU_TELEPHONE.md](docs/GPU_TELEPHONE.md). Les rapports sur d'autres appareils (Mali, PowerVR, autres Adreno) sont précieux : voir le modèle « Rapport GPU » des *issues*.
 
 ## Chiffres mesurés — et leurs limites
 
@@ -90,7 +91,7 @@ tools/            fuzz_c.py (fuzzer), bench_*.py (mesures), valider_opencl_reel.
 exemples/         programmes .kuc prêts à lancer
 CONTRIBUTING.md   comment contribuer (dont le certificat d'origine : fichier DCO) ; CODE_OF_CONDUCT.md
 notebooks/        carnets Google Colab (GPU réel)
-docs/             TUTORIEL.md, TUTORIEL_2.md, BIBLIOTHEQUE.md, GLOSSAIRE.md, GUIDE_KUC.md (tout le langage), ARCHITECTURE.md
+docs/             TUTORIEL.md, QUICKSTART_EN.md, TUTORIEL_2.md, BIBLIOTHEQUE.md, GLOSSAIRE.md, GUIDE_KUC.md (tout le langage), ARCHITECTURE.md
 ```
 
 ## Tests

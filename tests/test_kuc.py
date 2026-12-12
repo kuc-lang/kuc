@@ -14,6 +14,7 @@ import contextlib
 import io
 import math
 import os
+import re
 import sys
 import traceback
 
@@ -362,7 +363,7 @@ def cli_demos_et_options():
         assert mc.main([]) == 0
         assert mc.main(['--bidon']) == 2
         assert mc.main(['--version']) == 0
-    assert mc.VERSION == "2.30"
+    assert mc.VERSION == "2.31"
 
 
 # ----------------------------------------------------------------------
@@ -1201,7 +1202,7 @@ def c_fuzz_court_emulateur_contre_c():
 
 @test
 def version_et_options_2_5():
-    assert mc.VERSION == "2.30"
+    assert mc.VERSION == "2.31"
     for o in ('--c', '--omp', '--comparer', '--ecrire-c', '--temps'):
         assert o in mc.OPTIONS_CONNUES, o
     assert len(mc.DEMOS) == 38
@@ -2068,6 +2069,7 @@ def cli_exemples_et_bibliotheque():
             attendus['premiers'] = "37"
             attendus['collatz'] = "[0, 1, 7, 2, 5, 8, 16, 3, 19, 6, 14, 9, 9, 17, 17, 4]"
             attendus['raytracer'] = '                  %%%###***                 '
+            attendus['mandelbrot_float32'] = "......::::------------::::::::"
             attendus['mandelbrot'] = "1 1 1 1 1 1 1 2 2 2 2 3 3 3 3 3 3 3 3 3 3 3 2 2 2 2 2 2 2 2"
             assert set(mc.EXEMPLES) == set(attendus) | {'bonjour', 'course'}
             for nom in mc.EXEMPLES:
@@ -2588,7 +2590,7 @@ def opencl_ecrire_fichiers_et_cli():
                 assert mc.main(['--ecrire-opencl', 'p.kuc']) == 0
             assert "opencl/somme_carres.cl" in tampon.getvalue().replace('\\', '/'), tampon.getvalue()
             texte = open(os.path.join('opencl', 'somme_carres.cl')).read()
-            assert texte.startswith("/* Genere par kuc 2.30") and "__kernel void somme_carres(" in texte
+            assert texte.startswith("/* Genere par kuc 2.31") and "__kernel void somme_carres(" in texte
             assert "f_somme_i_l(" in texte and "atom_add(" in texte
             r = _clang_cl(texte)
             assert r in (None, ''), r
@@ -4814,6 +4816,12 @@ def principal():
     echecs = 0
     ignores = 0
     for f in TESTS:
+        # Chaque test repart d'un etat propre : un test qui ouvre un VRAI appareil OpenCL (comme sur un telephone)
+        # lance l'auto-test, qui regle les contournements pour toute la suite (v2.31 : avant, les tests suivants
+        # qui attendent « aucun contournement » echouaient sur un Adreno).
+        mc.CONTOURNEMENTS.update(cst=False, ids=False, mul=False, div=False, add=False, fiable=True)
+        for _v in ('KUC_CL_CST', 'KUC_CL_IDS', 'KUC_CL_MUL', 'KUC_CL_DIV', 'KUC_CL_ADD'):
+            os.environ.pop(_v, None)
         try:
             f()
             print(f"✅ {f.__name__}")
@@ -5034,15 +5042,17 @@ def v229_sonde_de_l_auto_test_est_juste_sur_un_appareil_sain_dans_tous_les_modes
     import subprocess, tempfile
     sources = []
     rejetees = []
+    corrompre_div = [False]
 
     def faux_lancer(self, nom, src, opts, args, init, glob, loc):
         sources.append(src)
         d = tempfile.mkdtemp()
         prog = mc.OCL_SIM_ENTETE + src + (
-            "\nint main(void) {\n  static long o[56]; static int w[8]; static unsigned char u[8];\n"
-            "  for (int i = 0; i < 8; i++) { w[i] = -8; u[i] = 72; }\n  mc_lsz[0] = 4; mc_ngr[0] = 2;\n"
+            "\nint main(void) {\n  static long o[104]; static int w[8]; static unsigned char u[8]; static int dv[8], dd[8];\n"
+            "  for (int i = 0; i < 8; i++) { w[i] = -8; u[i] = 72; dv[i] = 1960000 + 1000 * i; dd[i] = 1000; }\n"
+            "  mc_lsz[0] = 4; mc_ngr[0] = 2;\n"
             "  for (long b = 0; b < 2; b++) for (long t = 0; t < 4; t++) { mc_gid[0] = b; mc_lid[0] = t; "
-            "sonde(o, 0, w, 0, u, 0); }\n  for (int i = 0; i < 56; i++) printf(\"%ld \", o[i]);\n  return 0; }\n")
+            "sonde(o, 0, w, 0, u, 0, dv, 0, dd, 0); }\n  for (int i = 0; i < 104; i++) printf(\"%ld \", o[i]);\n  return 0; }\n")
         c = os.path.join(d, 'a.c')
         with open(c, 'w') as h:
             h.write(prog)
@@ -5052,6 +5062,14 @@ def v229_sonde_de_l_auto_test_est_juste_sur_un_appareil_sain_dans_tous_les_modes
         res = [int(x) for x in subprocess.run([os.path.join(d, 'a')], capture_output=True, text=True).stdout.split()]
         if corrompre[0] and ('mc_mul(' not in src or any(r and r in src for r in rejetees)):
             res[0] = 12345
+        if corrompre_div[0] and 'mc_div(' not in src and not (corrompre_div[0] == 'plain' and 'MC_Z' in src):
+            res[56] -= 1            # un appareil dont la division par une constante rend une unite de moins
+        if corrompre_div[0] == 'sub' and 'mc_sub(g' not in src:
+            res[88] += 1            # un appareil dont « 10 - d / 250 » (difference qui devient negative) est faux
+        if corrompre_div[0] == 'ray' and 'mc_div(' not in src:
+            res[83] -= 1            # un appareil dont « (d * d) / 1000 » (motif du raytracer) rend une unite de moins
+        if corrompre_div[0] == 'newton' and 'mc_div(' not in src:
+            res[99] += 1            # un appareil dont la racine par Newton est fausse
         return [res], 0.0
 
     ancien = mc.HoteOpenCL.lancer
@@ -5070,6 +5088,28 @@ def v229_sonde_de_l_auto_test_est_juste_sur_un_appareil_sain_dans_tous_les_modes
             got = (mc.CONTOURNEMENTS['cst'], mc.CONTOURNEMENTS['ids'], mc.CONTOURNEMENTS['mul'])
             assert got == attendu, (corrompre_, got)
         assert "mc_shl(a1, 9)" in sources[-1] and "mc_mul((~(g ^ g))" in sources[-1]   # le cas p136 est dans la sonde
+        # division fausse (constante qui tombe juste) : l'auto-test choisit « soft » (« opaque » ne repare pas le vrai raytracer)
+        for mode, attendu in (('plain', (False, False, False, 'soft')), ('opaque', (False, False, False, 'soft')),
+                             ('ray', (False, False, False, 'soft')), ('newton', (False, False, False, 'soft'))):
+            corrompre[0] = False
+            corrompre_div[0] = mode
+            sources.clear()
+            mc.CONTOURNEMENTS.update(cst=False, ids=False, mul=False, div=False, add=False, fiable=True)
+            h = mc.HoteOpenCL.__new__(mc.HoteOpenCL)
+            h.sonde_faite = False
+            h.avertissement = None
+            assert h.auto_test() is None
+            got = (mc.CONTOURNEMENTS['cst'], mc.CONTOURNEMENTS['ids'], mc.CONTOURNEMENTS['mul'], mc.CONTOURNEMENTS['div'])
+            assert got == attendu, (mode, got)
+        # difference 64 bits fausse : KUC_CL_ADD n'est pas choisi par l'auto-test (non fiable sur Adreno) -> avertissement
+        corrompre[0] = False
+        corrompre_div[0] = 'sub'
+        mc.CONTOURNEMENTS.update(cst=False, ids=False, mul=False, div=False, add=False, fiable=True)
+        h = mc.HoteOpenCL.__new__(mc.HoteOpenCL)
+        h.sonde_faite = False
+        h.avertissement = None
+        assert h.auto_test() is not None and mc.CONTOURNEMENTS['add'] is False and mc.CONTOURNEMENTS['fiable'] is False
+        corrompre_div[0] = False
         # chaque facon de couper un long en deux donne un programme qui compile et des produits exacts (simulateur) :
         # on « casse » les precedentes et la sonde doit retenir celle-ci
         for k, variante in enumerate(mc.MUL_ORDRE):
@@ -5091,6 +5131,54 @@ def v229_sonde_de_l_auto_test_est_juste_sur_un_appareil_sain_dans_tous_les_modes
 
 
 @test
+def v231_division_sure_opencl_meme_resultat_que_l_emulateur_et_sans_effet_par_defaut():
+    src = ("KERNEL k(INT[] o)\n    gid = blockIdx.x * blockDim.x + threadIdx.x\n"
+           "    a = (gid - 11) * 1000 * (gid + 3)\n"
+           "    o[gid] = (a * a) / 1000 + a / 250 + (0 - a) / 7 + a % 13 + (a - 5) % (gid + 2) + (a / (gid + 1))\n"
+           "END\n"
+           "o = ZEROS(24)\nLAUNCH k <<<4, 6>>> (o)\nPRINT o")
+    avant = {v: os.environ.pop(v, None) for v in ('KUC_CL_DIV',)}
+    try:
+        assert "MC_Z" not in _source_cl(src, 'k') and "mc_div" not in _source_cl(src, 'k')
+        for mode, marque in (('opaque', "+ MC_Z)"), ('soft', "mc_div(")):
+            os.environ['KUC_CL_DIV'] = mode
+            cl = _source_cl(src, 'k')
+            assert marque in cl, (mode, cl)
+            (e, ee, _), (o, eo, _) = _cl(src)
+            assert ee is None and eo is None and e == o, (mode, e, o)
+        os.environ['KUC_CL_DIV'] = 'non'
+        assert "MC_Z" not in _source_cl(src, 'k') and "mc_div" not in _source_cl(src, 'k')
+    finally:
+        os.environ.pop('KUC_CL_DIV', None)
+        for v, x in avant.items():
+            if x is not None:
+                os.environ[v] = x
+
+
+@test
+def v231_la_grammaire_de_coloration_couvre_tous_les_mots_reserves():
+    import json
+    chemin = _fichier_depot("docs", "editeurs", "vscode-kuc", "syntaxes", "kuc.tmLanguage.json")
+    g = json.load(open(chemin, encoding='utf-8'))
+    assert g["scopeName"] == "source.kuc" and "kuc" in g["fileTypes"]
+    texte = open(chemin, encoding='utf-8').read()
+    motif = [rx for n, rx in mc.TOKENS if n == 'MOT_CLE'][0]
+    mots = re.search(r'\\b\(\?:(.*?)\)\\b', motif).group(1).split('|')
+    assert len(mots) >= 30
+    for mot in mots + ['UNTIL', 'CAR', 'ZEROS', 'threadIdx']:
+        assert mot in texte, mot
+    for _n, v in g["repository"].items():
+        for k in ('match', 'begin', 'end'):
+            if isinstance(v, dict) and k in v:
+                re.compile(v[k])
+    for base in ("docs", "."):
+        if os.path.exists(os.path.join(_racine(), base, "editeurs", "EDITEURS.md")):
+            break
+    else:
+        raise AssertionError("EDITEURS.md absent")
+
+
+@test
 def v230_car_donne_un_caractere_d_un_texte():
     sortie = lancer('rampe = " .:-=+*#%@"\nx = 3\nPRINT CAR(rampe, x); CAR(".:#", 2); CAR("ab", 0)\nPRINT CAR(rampe, 9), "fin"')
     assert sortie == ["-#a", "@ fin"], sortie
@@ -5101,6 +5189,16 @@ def v230_car_donne_un_caractere_d_un_texte():
 
 
 @test
+def v231_un_texte_litteral_s_ajoute_a_une_ligne_et_un_print_accepte_le_plus():
+    sortie = lancer('ligne = ""\nFOR i = 0 UNTIL 3\n    ligne = ligne + CAR("#.", i % 2) + " "\nEND\n'
+                    'PRINT "[" + ligne + "]"\nPRINT "a" + "b" + "c"\nm = "x" + ligne\nPRINT m\nPRINT "n =", 3')
+    assert sortie == ["[# . # ]", "abc", "x# . # ", "n = 3"], sortie
+    assert "types incompatibles" in erreur('PRINT "n = " + 3').message
+    assert "ne s'utilise pas dans un kernel" in erreur('KERNEL k(INT[] r)\n  r[0] = 1 + "a"\nEND').message
+    assert "virgule" in erreur('x = 3\nPRINT "x =" x').message
+
+
+@test
 def v230_ordre_des_variantes_et_documents_parlent_de_l_adreno():
     assert set(mc.MUL_ORDRE) == set(mc.MUL_VARIANTES) and mc.MUL_ORDRE[0] == 'mem'
     for nom in ('CHANGELOG.md', 'README.md'):
@@ -5108,9 +5206,32 @@ def v230_ordre_des_variantes_et_documents_parlent_de_l_adreno():
             chemin = os.path.join(base, nom)
             if os.path.exists(chemin):
                 texte = open(chemin, encoding='utf-8').read()
-                assert ('2.30' in texte) and ('mem' in texte or nom == 'README.md')
+                assert ('2.30' in texte or mc.VERSION in texte) and ('mem' in texte or nom == 'README.md')
                 assert "pas encore résolu" not in texte
                 break
+
+
+@test
+def v231_somme_et_difference_sures_opencl_meme_resultat_que_l_emulateur_et_sans_effet_par_defaut():
+    src = ("KERNEL k(INT[] o)\n    y = threadIdx.y\n    x = threadIdx.x\n"
+           "    ry = (11 - y) * 200\n    rx = (x - 22) * 100\n    n = 0 - ry\n"
+           "    o[y * 6 + x] = ry + rx - n + (0 - x) - (x - y) * 3\n"
+           "END\n"
+           "o = ZEROS(78)\nLAUNCH k <<<1, (6, 13)>>> (o)\nPRINT o")
+    avant = os.environ.pop('KUC_CL_ADD', None)
+    try:
+        assert "mc_add" not in _source_cl(src, 'k') and "mc_sub" not in _source_cl(src, 'k')
+        os.environ['KUC_CL_ADD'] = 'oui'
+        cl = _source_cl(src, 'k')
+        assert "mc_sub(" in cl and "mc_add(" in cl and "static inline long mc_sub" in cl, cl
+        (e, ee, _), (o, eo, _) = _cl(src)
+        assert ee is None and eo is None and e == o, (e, o)
+        os.environ['KUC_CL_ADD'] = 'non'
+        assert "mc_sub(" not in _source_cl(src, 'k')
+    finally:
+        os.environ.pop('KUC_CL_ADD', None)
+        if avant is not None:
+            os.environ['KUC_CL_ADD'] = avant
 
 
 if __name__ == '__main__':

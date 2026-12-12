@@ -1,4 +1,4 @@
-# GUIDE KuC (v2.30) — les commandes et comment s'en servir
+# GUIDE KuC (v2.31) — les commandes et comment s'en servir
 
 > **KuC** = *Kernel Unified Compiler*. Jusqu'à la v2.21 le projet s'appelait « mini_cuda » (fichier `mini_cuda.py`, API `kuda.py`, programmes `.kuda`). Il s'appelle maintenant **KuC** : `kuc.py`, `kuc_api.py`, programmes `.kuc`. Les anciens `mini_cuda.py` et `kuda.py` sont de petits fichiers qui redirigent vers les nouveaux ; toute extension de programme reste acceptée.
 
@@ -28,7 +28,7 @@ cd Download/KuC
 | faire tourner ce `.cl` sur le CPU et le comparer à l'émulateur | `python kuc.py --comparer --opencl prog.kuc` |
 | savoir si ton téléphone a un GPU OpenCL (v2.17) | `python kuc.py --sonde-opencl` |
 | lancer le `.cl` sur le **vrai** appareil et le comparer à l'émulateur (v2.17) | `python kuc.py --opencl-reel exemples/appareil_reel.kuc` |
-| lancer les tests | `python test_kuc.py` (attendu : `272/272 tests passent (1 ignores)` sur téléphone : le test qui demande clang est ignoré ; `273/273` si clang est installé) |
+| lancer les tests | `python test_kuc.py` (attendu : `333/333 tests passent (1 ignores)` sur téléphone : le test qui demande clang est ignoré ; `334/334` si clang est installé) |
 | valider sur un vrai OpenCL (Colab, voir 6septies) | `python valider_opencl_reel.py` |
 | lancer le fuzzer | `python fuzz_c.py 300 10` (300 programmes au hasard, graine 10) |
 | fuzzer pour OpenCL | `python fuzz_c.py 300 10 opencl` |
@@ -140,6 +140,8 @@ total = 12 ; i = 8
 **Bit à bit** (sur des `INT` seulement) : `&` (et), `|` (ou), `^` (ou exclusif), `~` (inverse tous les bits), `<<` et `>>` (décalages de 0 à 63 ; `<<` qui dépasse les 64 bits est une erreur de dépassement, `>>` conserve le signe). Priorités comme en Python : `~` d'abord, puis `* /`, `+ -`, `<< >>`, `&`, `^`, `|`, puis les comparaisons. Dans le doute, mets des parenthèses.
 
 **`PRINT` plusieurs choses** : `PRINT "texte", valeur, "autre texte", valeur2` écrit tout sur une ligne, séparé par des espaces. Un texte s'écrit entre guillemets doubles `"…"` **ou** simples `'…'`, sur une seule ligne. Dans un texte : `\n` = retour à la ligne, `\t` = tabulation, `\"` = un guillemet, `\\` = une barre oblique inverse. **Le point-virgule colle sans espace** : `PRINT total; " kg"` écrit `12 kg` ; `PRINT "x =", 10; ","` écrit `x = 10,`. Pour une ligne vide : `PRINT ""`. Pour séparer visuellement deux parties de ton programme : `PRINT "=== étape 2 ==="`.
+
+**Ajouter des textes** (v2.31) : dans le programme principal, un texte entre guillemets, une variable texte ou un `CAR(…)` s'ajoutent avec `+` : `ligne = ligne + CAR(rampe, v) + " "`, `PRINT "[" + ligne + "]"`. Un nombre ne s'ajoute pas à un texte (`PRINT "n =", n`).
 
 **Dessiner avec des caractères : `CAR`** (v2.30) : `CAR(texte, i)` donne le `i`-ème caractère d'un texte (le premier est le numéro 0). Avec une « rampe » du plus clair au plus foncé, un nombre devient un caractère : `rampe = " .:-=+*#%@"` puis `PRINT CAR(rampe, 7)` écrit `#`. Un texte se range dans une variable du programme principal ; ni `CAR` ni les textes ne s'utilisent dans un kernel (le kernel calcule des nombres, l'hôte les affiche). Exemple complet : `exemples/raytracer.kuc`.
 

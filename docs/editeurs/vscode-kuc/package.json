@@ -1,0 +1,36 @@
+{
+  "name": "kuc",
+  "displayName": "KuC",
+  "description": "Coloration syntaxique du langage KuC (Kernel Unified Compiler)",
+  "version": "0.1.0",
+  "publisher": "kuc-lang",
+  "license": "Apache-2.0",
+  "engines": {
+    "vscode": "^1.60.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "kuc",
+        "aliases": [
+          "KuC",
+          "kuc"
+        ],
+        "extensions": [
+          ".kuc"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "kuc",
+        "scopeName": "source.kuc",
+        "path": "./syntaxes/kuc.tmLanguage.json"
+      }
+    ]
+  }
+}

@@ -1,0 +1,125 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "KuC",
+  "scopeName": "source.kuc",
+  "fileTypes": [
+    "kuc"
+  ],
+  "patterns": [
+    {
+      "include": "#commentaire"
+    },
+    {
+      "include": "#texte"
+    },
+    {
+      "include": "#nombre"
+    },
+    {
+      "include": "#lancement"
+    },
+    {
+      "include": "#definition"
+    },
+    {
+      "include": "#types"
+    },
+    {
+      "include": "#controle"
+    },
+    {
+      "include": "#actions"
+    },
+    {
+      "include": "#warp"
+    },
+    {
+      "include": "#fonctions"
+    },
+    {
+      "include": "#variables"
+    },
+    {
+      "include": "#operateurs"
+    }
+  ],
+  "repository": {
+    "commentaire": {
+      "name": "comment.line.number-sign.kuc",
+      "match": "#.*$"
+    },
+    "texte": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.kuc",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.kuc",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.kuc",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.kuc",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "nombre": {
+      "name": "constant.numeric.kuc",
+      "match": "\\b(0[xX][0-9a-fA-F]+|0[bB][01]+|\\d+(\\.\\d+)?([eE][+-]?\\d+)?)\\b"
+    },
+    "lancement": {
+      "name": "keyword.operator.launch.kuc",
+      "match": "<<<|>>>"
+    },
+    "definition": {
+      "match": "\\b(KERNEL|FUNC)\\s+([A-Za-z_][A-Za-z_0-9]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.function.kuc"
+        },
+        "2": {
+          "name": "entity.name.function.kuc"
+        }
+      }
+    },
+    "types": {
+      "name": "storage.type.kuc",
+      "match": "\\b(FLOAT32|INT32|UINT8|FLOAT|INT)\\b"
+    },
+    "controle": {
+      "name": "keyword.control.kuc",
+      "match": "\\b(CONTINUE|IMPORT|RETURN|BREAK|UNTIL|WHILE|ELSE|AND|END|FOR|NOT|IF|OR)\\b"
+    },
+    "actions": {
+      "name": "keyword.other.kuc",
+      "match": "\\b(LAUNCH|SHARED|PRAGMA|KERNEL|PRINT|SYNC|FUNC)\\b"
+    },
+    "warp": {
+      "name": "support.function.warp.kuc",
+      "match": "\\b(WARP_SHFL_DOWN|WARP_SHFL_XOR|WARP_SHFL_UP|WARP_BALLOT|ATOMIC_ADD|ATOMIC_MIN|ATOMIC_MAX|WARP_SHFL|WARP_SUM|WARP_MIN|WARP_MAX|WARP_ANY|WARP_ALL)\\b"
+    },
+    "fonctions": {
+      "name": "support.function.builtin.kuc",
+      "match": "\\b(ZEROS|RANGE|SQRT|LEN|MIN|MAX|ABS|CAR)\\b"
+    },
+    "variables": {
+      "name": "variable.language.kuc",
+      "match": "\\b((threadIdx|blockIdx|blockDim|gridDim)(\\.[xyz])?|warpSize|laneIdx|warpIdx)\\b"
+    },
+    "operateurs": {
+      "name": "keyword.operator.kuc",
+      "match": "<<|>>|==|!=|<=|>=|[+\\-*/%<>=&|^~]"
+    }
+  }
+}

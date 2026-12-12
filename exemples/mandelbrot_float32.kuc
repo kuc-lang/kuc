@@ -1,0 +1,40 @@
+# Mandelbrot avec de VRAIS nombres a virgule (FLOAT32), le meme dessin que la version en entiers.
+# FLOAT32 = reel sur 32 bits : c'est ce que savent faire tous les GPU de telephone (meme sans « double »).
+# Les 4 regles a retenir pour un kernel FLOAT32 :
+#   1. Le kernel declare ses types :  KERNEL mandel(INT[] image)   (INT[], FLOAT32[], INT, FLOAT32...)
+#   2. Un nombre ecrit avec une virgule (0.1) est un FLOAT (64 bits). Pour rester en 32 bits on l'enveloppe :
+#      FLOAT32(0.1).  Melanger FLOAT32 et FLOAT donnerait du FLOAT (64 bits) : le GPU de ton telephone refuserait.
+#   3. Un entier se convertit a la main :  FLOAT32(px).  (KuC ne le fait pas en silence.)
+#   4. Une valeur a virgule redevient un entier avec INT(x) (elle est tronquee vers zero).
+# Lance :  python kuc.py mandelbrot_float32.kuc            (emulateur)
+#          python kuc.py mandelbrot_float32.kuc --opencl-reel   (sur le GPU : un petit ecart est normal en FLOAT32)
+KERNEL mandel32(INT[] image)
+    px = threadIdx.x
+    py = threadIdx.y
+    cx = FLOAT32(px) * FLOAT32(0.11) - FLOAT32(2.2)
+    cy = FLOAT32(py) * FLOAT32(0.22) - FLOAT32(1.2)
+    zx = FLOAT32(0.0)
+    zy = FLOAT32(0.0)
+    tours = 0
+    WHILE tours < 9
+        zx2 = zx * zx
+        zy2 = zy * zy
+        IF zx2 + zy2 > FLOAT32(4.0)
+            BREAK
+        END
+        nouveau = zx2 - zy2 + cx
+        zy = FLOAT32(2.0) * zx * zy + cy
+        zx = nouveau
+        tours = tours + 1
+    END
+    image[py * 30 + px] = tours
+END
+
+image = ZEROS(360)
+LAUNCH mandel32 <<<1, (30, 12)>>> (image)
+
+rampe = " .:-=+*#%@"
+FOR ligne = 0 UNTIL 12
+    d = ligne * 30
+    PRINT CAR(rampe, image[d]); CAR(rampe, image[d + 1]); CAR(rampe, image[d + 2]); CAR(rampe, image[d + 3]); CAR(rampe, image[d + 4]); CAR(rampe, image[d + 5]); CAR(rampe, image[d + 6]); CAR(rampe, image[d + 7]); CAR(rampe, image[d + 8]); CAR(rampe, image[d + 9]); CAR(rampe, image[d + 10]); CAR(rampe, image[d + 11]); CAR(rampe, image[d + 12]); CAR(rampe, image[d + 13]); CAR(rampe, image[d + 14]); CAR(rampe, image[d + 15]); CAR(rampe, image[d + 16]); CAR(rampe, image[d + 17]); CAR(rampe, image[d + 18]); CAR(rampe, image[d + 19]); CAR(rampe, image[d + 20]); CAR(rampe, image[d + 21]); CAR(rampe, image[d + 22]); CAR(rampe, image[d + 23]); CAR(rampe, image[d + 24]); CAR(rampe, image[d + 25]); CAR(rampe, image[d + 26]); CAR(rampe, image[d + 27]); CAR(rampe, image[d + 28]); CAR(rampe, image[d + 29])
+END
