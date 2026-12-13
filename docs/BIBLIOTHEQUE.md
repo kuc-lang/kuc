@@ -25,6 +25,8 @@ Quelques habitudes communes à presque tous les outils :
 |---|---|---|
 | additionner, multiplier, mettre à l'échelle des tableaux | `vecteurs` | `add_i`, `sub_i`, `mul_i`, `scale_i`, `saxpy_i` (et `_f`) |
 | un calcul simple sur un nombre (carré, plafond, pgcd, puissance) | `maths` | `carre_i`, `borner_i`, `signe_i`, `pgcd`, `puissance`, `melange` |
+| exponentielle, logarithme, sinus, cosinus, puissance à virgule, loi normale | `maths` | `exp_f`, `log_f`, `sin_f`, `cos_f`, `puissance_f`, `normale_f` |
+| des nombres au hasard, rejouables, un état par thread | `aleatoire` | `rand_graine`, `rand_suivant`, `rand_unite_f`, `rand_entier` |
 | la somme, le minimum, le maximum, un décompte dans un tableau | `tableaux` | `somme_i`, `minimum_i`, `maximum_i`, `compter_i`, `produit_scalaire_i` (et `_f`) |
 | la moyenne, la variance, l'écart-type | `statistiques` | `moyenne_i/_f`, `etendue_i/_f`, `variance_f`, `ecart_type_f`, `covariance_f` |
 | la somme d'un **très gros** tableau, vite | `reductions` | `somme_blocs_i`, `min_blocs_i`, `max_blocs_i` (et `_f`) |
@@ -83,6 +85,57 @@ PRINT melange(0.0, 10.0, 0.25)
 1024
 2.5
 ```
+
+### `maths` (suite) — exponentielle, logarithme, sinus, cosinus
+
+`exp_f(x)`, `log_f(x)`, `sin_f(x)`, `cos_f(x)` (en radians), `puissance_f(x, y)` (= x puissance y, pour x > 0) et `normale_f(u1, u2)`. Elles sont écrites en KuC avec `+ - * /` seulement : le résultat est **le même** dans l'émulateur, en C et en OpenCL, à environ 1e-15 près du vrai résultat (`sin_f` et `cos_f` : environ `|x| × 1e-16` d'erreur absolue, donc bonnes pour des angles raisonnables). Deux aides sont aussi disponibles : `deux_puissance_f(n)` (2 puissance `n`, exact, pour `n` de 0 à 1023) et `angle_f(x)` (ramène un angle dans `[-π, π]`). Cas limites : `log_f` d'un nombre négatif ou nul rend `-1e300` (valeur d'alerte, pas une erreur) ; `exp_f` borne son argument entre -700 et 700.
+
+```kuc
+IMPORT maths
+
+PRINT exp_f(1.0)
+PRINT log_f(100.0)
+PRINT sin_f(1.0)
+PRINT cos_f(0.0)
+PRINT puissance_f(2.0, 0.5)
+PRINT log_f(0.0)
+```
+
+```text
+2.7182818284590455
+4.605170185988091
+0.8414709848078965
+1.0
+1.414213562373095
+-1e+300
+```
+
+## `aleatoire` — des nombres au hasard, qu'on peut rejouer
+
+Chaque thread a **son propre état** (un `INT`). `rand_graine(id, graine)` calcule l'état de départ du thread numéro `id` (deux threads voisins ont des suites sans rapport) ; `rand_suivant(s)` donne l'état suivant ; `rand_unite_f(s)` en tire un `FLOAT` strictement entre 0 et 1 ; `rand_entier(s, n)` un entier de 0 à `n - 1`. **Le même programme donne toujours les mêmes nombres** : c'est voulu (un test doit pouvoir être rejoué), change la `graine` pour obtenir une autre suite. Rien ne dépasse les 64 bits, donc émulateur, C et OpenCL donnent les mêmes tirages.
+
+```kuc
+IMPORT aleatoire
+
+KERNEL tirage(INT[] sortie, INT graine)
+    i = blockIdx.x * blockDim.x + threadIdx.x
+    s = rand_graine(i, graine)
+    s = rand_suivant(s)
+    sortie[i] = rand_entier(s, 6) + 1
+END
+
+des = ZEROS(8)
+LAUNCH tirage <<<1, 8>>> (des, 2026)
+PRINT des
+PRINT rand_unite_f(rand_suivant(rand_graine(0, 2026)))
+```
+
+```text
+[4, 2, 5, 4, 6, 4, 5, 2]
+0.4698907981952144
+```
+
+Pour une loi normale : tire deux états successifs et donne-les à `normale_f(rand_unite_f(s1), rand_unite_f(s2))`.
 
 ## `tableaux` — résumer un tableau
 

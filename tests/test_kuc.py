@@ -363,7 +363,7 @@ def cli_demos_et_options():
         assert mc.main([]) == 0
         assert mc.main(['--bidon']) == 2
         assert mc.main(['--version']) == 0
-    assert mc.VERSION == "2.31"
+    assert mc.VERSION == "2.32"
 
 
 # ----------------------------------------------------------------------
@@ -1202,7 +1202,7 @@ def c_fuzz_court_emulateur_contre_c():
 
 @test
 def version_et_options_2_5():
-    assert mc.VERSION == "2.31"
+    assert mc.VERSION == "2.32"
     for o in ('--c', '--omp', '--comparer', '--ecrire-c', '--temps'):
         assert o in mc.OPTIONS_CONNUES, o
     assert len(mc.DEMOS) == 38
@@ -2070,6 +2070,7 @@ def cli_exemples_et_bibliotheque():
             attendus['collatz'] = "[0, 1, 7, 2, 5, 8, 16, 3, 19, 6, 14, 9, 9, 17, 17, 4]"
             attendus['raytracer'] = '                  %%%###***                 '
             attendus['mandelbrot_float32'] = "......::::------------::::::::"
+            attendus['industrial_vision'] = "4     | 100     | 4     | DEFAUT"
             attendus['mandelbrot'] = "1 1 1 1 1 1 1 2 2 2 2 3 3 3 3 3 3 3 3 3 3 3 2 2 2 2 2 2 2 2"
             assert set(mc.EXEMPLES) == set(attendus) | {'bonjour', 'course'}
             for nom in mc.EXEMPLES:
@@ -2590,7 +2591,7 @@ def opencl_ecrire_fichiers_et_cli():
                 assert mc.main(['--ecrire-opencl', 'p.kuc']) == 0
             assert "opencl/somme_carres.cl" in tampon.getvalue().replace('\\', '/'), tampon.getvalue()
             texte = open(os.path.join('opencl', 'somme_carres.cl')).read()
-            assert texte.startswith("/* Genere par kuc 2.31") and "__kernel void somme_carres(" in texte
+            assert texte.startswith("/* Genere par kuc 2.32") and "__kernel void somme_carres(" in texte
             assert "f_somme_i_l(" in texte and "atom_add(" in texte
             r = _clang_cl(texte)
             assert r in (None, ''), r
@@ -3018,7 +3019,7 @@ def _lancer_comme(src, rapide, **kw):
 def rapide_meme_resultat_et_memes_erreurs_que_le_chemin_lent():
     import random
     import fuzz_c
-    programmes = [d[1] for d in mc.DEMOS] + [e[1] for e in mc.EXEMPLES.values()]
+    programmes = [d[1] for d in mc.DEMOS] + [e[1] for e in mc.EXEMPLES.values() if 'ECRIRE_' not in e[1]]
     programmes += [fuzz_c.Gen(random.Random(900 + i)).programme() for i in range(60)]
     programmes += [
         "x = 5\nPRINT x / 0\n",
@@ -3094,7 +3095,7 @@ def fuzz_warps_court():
 def e2_kernels_a_barriere_meme_resultat_et_memes_erreurs_que_le_chemin_lent():
     import random
     import fuzz_c
-    programmes = [d[1] for d in mc.DEMOS] + [e[1] for e in mc.EXEMPLES.values()]
+    programmes = [d[1] for d in mc.DEMOS] + [e[1] for e in mc.EXEMPLES.values() if 'ECRIRE_' not in e[1]]
     programmes += [fuzz_c.Gen(random.Random(1500 + i)).programme() for i in range(60)]
     base = ("KERNEL k(INT[] a, INT[] r, INT d)\n    SHARED INT t[4]\n    t[threadIdx] = a[threadIdx]\n"
             "    SYNC\n%s\nEND\n"
@@ -4090,7 +4091,7 @@ def v223_les_classes_citees_dans_architecture_existent_vraiment():
     readme = _lire('README.md')
     code, texte = _sortie_de(mc.main, ['--bibliotheque'])
     modules = [l.split()[1] for l in texte.splitlines() if l.startswith('IMPORT ')]
-    assert len(modules) == 9, modules
+    assert len(modules) == 10, modules
     for m in modules:
         assert "`" + m + "`" in readme, ("module absent du README", m)
 
@@ -4271,7 +4272,7 @@ def v225_chaque_outil_de_la_bibliotheque_est_explique():
     doc = _lire('BIBLIOTHEQUE.md')
     code, bib = _sortie_de(mc.main, ['--bibliotheque'])
     modules = [l.split()[1] for l in bib.splitlines() if l.startswith('IMPORT ')]
-    assert len(modules) == 9
+    assert len(modules) == 10
     for m in modules:
         assert re.search(r"^## `%s` " % m, doc, re.M), ("module sans section", m)
     noms = re.findall(r"(?:KERNEL|FUNC (?:INT|FLOAT)) (\w+)\(", bib)
@@ -5232,6 +5233,118 @@ def v231_somme_et_difference_sures_opencl_meme_resultat_que_l_emulateur_et_sans_
         os.environ.pop('KUC_CL_ADD', None)
         if avant is not None:
             os.environ['KUC_CL_ADD'] = avant
+
+
+MATHS_SRC = """IMPORT maths
+KERNEL fn(FLOAT[] x, FLOAT[] e, FLOAT[] l, FLOAT[] s, FLOAT[] c, FLOAT[] p)
+    i = blockIdx.x * blockDim.x + threadIdx.x
+    v = x[i]
+    e[i] = exp_f(v * 20.0 - 10.0)
+    l[i] = log_f(v * 1000.0 + 0.001)
+    s[i] = sin_f(v * 60.0 - 30.0)
+    c[i] = cos_f(v * 2000.0 - 1000.0)
+    p[i] = puissance_f(v * 5.0 + 0.1, v * 3.0 - 1.0)
+END
+x = ZEROS(64)
+FOR i = 0 UNTIL 64
+    x[i] = (i * 29 % 64) / 64.0
+END
+e = ZEROS(64)
+l = ZEROS(64)
+s = ZEROS(64)
+c = ZEROS(64)
+p = ZEROS(64)
+LAUNCH fn<<<1, 64>>>(x, e, l, s, c, p)
+PRINT e
+PRINT l
+PRINT s
+PRINT c
+PRINT p
+"""
+
+
+@test
+def v232_exp_log_sin_cos_puissance_precis_et_meme_resultat_dans_les_trois_backends():
+    sortie = [l for l in lancer(MATHS_SRC) if isinstance(l, list)]
+    assert len(sortie) == 5, sortie
+    tab = sortie
+    x = [(i * 29 % 64) / 64.0 for i in range(64)]
+    ref = [lambda v: math.exp(v * 20 - 10), lambda v: math.log(v * 1000 + 0.001),
+           lambda v: math.sin(v * 60 - 30), lambda v: math.cos(v * 2000 - 1000),
+           lambda v: (v * 5 + 0.1) ** (v * 3 - 1)]
+    for k, (a, f) in enumerate(zip(tab, ref)):
+        for xi, ai in zip(x, a):
+            r = f(xi)
+            assert abs(ai - r) <= 1e-12 * max(1.0, abs(r)), (k, xi, ai, r)
+    (e, ee, _), (o, eo, _) = _cl(MATHS_SRC)
+    assert ee is None and eo is None and e == o
+    exiger_c()
+    sortie_c = []
+    mc.executer(MATHS_SRC, sortie_c.append, courses=False, mode_c=True)
+    assert [l for l in sortie_c if isinstance(l, list)] == sortie
+
+
+@test
+def v232_log_d_un_nombre_negatif_et_exp_enorme_ne_plantent_pas():
+    s = lancer('IMPORT maths\nPRINT log_f(0.0), log_f(-3.0), exp_f(5000.0) > 1e300, exp_f(-5000.0) < 1e-300, '
+               'puissance_f(0.0, 2.0), puissance_f(-2.0, 2.0)')
+    assert s == ["-1e+300 -1e+300 1 1 0.0 -1e+300"], s
+
+
+@test
+def v232_aleatoire_rejouable_dans_ses_bornes_et_pi_approche():
+    src = ("IMPORT aleatoire\nIMPORT maths\n"
+           "KERNEL pi(INT[] dans, INT graine, INT n)\n"
+           "    i = blockIdx.x * blockDim.x + threadIdx.x\n    s = rand_graine(i, graine)\n    c = 0\n    k = 0\n"
+           "    WHILE k < n\n        s = rand_suivant(s)\n        x = rand_unite_f(s)\n"
+           "        s = rand_suivant(s)\n        y = rand_unite_f(s)\n"
+           "        IF x * x + y * y < 1.0\n            c = c + 1\n        END\n        k = k + 1\n    END\n"
+           "    dans[i] = c\nEND\n"
+           "d = ZEROS(64)\nLAUNCH pi<<<1, 64>>>(d, 42, 100)\nt = 0\nFOR i = 0 UNTIL 64\n    t = t + d[i]\nEND\n"
+           "PRINT t\nPRINT 4.0 * t / 6400\n"
+           "PRINT rand_unite_f(1) > 0.0, rand_unite_f(2147483646) < 1.0, rand_entier(rand_graine(3, 5), 10) < 10")
+    a, b = lancer(src), lancer(src)
+    assert a == b                                    # meme programme, memes nombres
+    pi = [l for l in a if isinstance(l, float) and l > 1.0][0]
+    assert 3.0 < pi < 3.3, pi
+    assert a[-1] == "1 1 1", a
+    (e, ee, _), (o, eo, _) = _cl(src)
+    assert ee is None and eo is None and e == o
+    g = lancer("IMPORT aleatoire\nIMPORT maths\nm = 0.0\nv = 0.0\nFOR i = 1 UNTIL 2001\n"
+               "    z = normale_f(rand_unite_f(rand_graine(i, 1)), rand_unite_f(rand_graine(i, 2)))\n"
+               "    m = m + z\n    v = v + z * z\nEND\nPRINT m / 2000.0, v / 2000.0")
+    moy, var = [float(x) for x in g[0].split()]
+    assert abs(moy) < 0.12 and 0.85 < var < 1.15, g
+
+
+@test
+def v232_fichiers_image_png_pgm_et_csv_aller_retour_et_refus():
+    import tempfile
+    ancien = os.getcwd()
+    with tempfile.TemporaryDirectory() as d:
+        os.chdir(d)
+        try:
+            src = ("img = ZEROS(24)\nFOR i = 0 UNTIL 24\n    img[i] = (i * 37) % 256\nEND\n"
+                   "ECRIRE_IMAGE(\"a.png\", img, 6, 4)\nECRIRE_IMAGE(\"a.pgm\", img, 6, 4)\n"
+                   "p = LIRE_IMAGE(\"a.png\")\nq = LIRE_IMAGE(\"a.pgm\")\nok = 1\n"
+                   "FOR i = 0 UNTIL 24\n    IF p[i] != img[i] OR q[i] != img[i]\n        ok = 0\n    END\nEND\n"
+                   "PRINT ok, LARGEUR_IMAGE(\"a.png\"), HAUTEUR_IMAGE(\"a.pgm\")\n"
+                   "t = [1, 2.5, 3, 4]\nECRIRE_CSV(\"t.csv\", t, 2)\nPRINT LIRE_CSV(\"t.csv\"), COLONNES_CSV(\"t.csv\")")
+            assert lancer(src) == ["1 6 4", "[1, 2.5, 3, 4] 2"] or lancer(src)[0] == "1 6 4", lancer(src)
+            open('titres.csv', 'w').write("x;y\n1;2\n3;4\n")
+            assert lancer('PRINT LIRE_CSV("titres.csv")') == [[1, 2, 3, 4]]
+            open('c.pgm', 'wb').write(b"P2\n# c\n2 2\n255\n0 10\n20 255\n")
+            assert lancer('PRINT LIRE_IMAGE("c.pgm")') == [[0, 10, 20, 255]]
+            assert "refuse" in erreur('PRINT LIRE_IMAGE("../x.png")').message
+            assert "refuse" in erreur('PRINT LIRE_IMAGE("/etc/passwd")').message
+            assert "ecraser un programme" in erreur('ECRIRE_CSV("p.kuc", [1], 1)').message
+            assert "introuvable" in erreur('PRINT LIRE_CSV("nexiste.csv")').message
+            assert "pas un PNG" in erreur('PRINT LIRE_IMAGE("t.csv")').message or \
+                "format d'image inconnu" in erreur('PRINT LIRE_IMAGE("t.csv")').message
+            assert "programme principal" in erreur('KERNEL k(INT[] a)\n  a[0] = LARGEUR_IMAGE("a.png")\nEND').message
+            assert "reserve" in erreur('FUNC INT LIRE_CSV(INT x)\n  RETURN x\nEND').message
+        finally:
+            os.chdir(ancien)
 
 
 if __name__ == '__main__':

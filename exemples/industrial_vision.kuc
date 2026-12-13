@@ -1,0 +1,112 @@
+# Industrial Vision : controle qualite sur des images (v2.32)
+# Une chaine de fabrication produit des pieces. Pour chacune on compare la photo a un modele de reference,
+# on repere les defauts, on classe la piece (OK / suspecte / DEFAUT) et on ecrit un rapport.
+# Les photos sont fabriquees ici (une piece avec un trou, du bruit, des defauts tires au hasard) :
+# pour tes vraies photos, remplace la fabrication par LIRE_IMAGE("ma_photo.png").
+IMPORT aleatoire
+
+# modele de reference : fond sombre, piece claire texturee, trou rond au centre
+KERNEL modele(UINT8[] ref, INT larg)
+    x = blockIdx.x * blockDim.x + threadIdx.x
+    y = blockIdx.y * blockDim.y + threadIdx.y
+    v = 40
+    IF x >= 8 AND x < larg - 8 AND y >= 8 AND y < larg - 8
+        v = 150 + (x * 3 + y * 5) % 16
+        dx = x - larg / 2
+        dy = y - larg / 2
+        IF dx * dx + dy * dy < 36
+            v = 40
+        END
+    END
+    ref[y * larg + x] = v
+END
+
+# photos : le modele + un peu de bruit (rand) + un defaut carre (position et taille donnees)
+KERNEL photos(UINT8[] ref, UINT8[] pieces, INT[] defx, INT[] defy, INT[] taille, INT larg)
+    x = blockIdx.x * blockDim.x + threadIdx.x
+    y = blockIdx.y * blockDim.y + threadIdx.y
+    n = blockIdx.z
+    s = rand_graine((n * larg + y) * larg + x, 2026)
+    v = ref[y * larg + x] + rand_entier(s, 7) - 3
+    IF x >= defx[n] AND x < defx[n] + taille[n] AND y >= defy[n] AND y < defy[n] + taille[n]
+        v = v - 70
+    END
+    pieces[n * larg * larg + y * larg + x] = MAX(0, v)
+END
+
+# comparaison : un pixel est defectueux si la photo s'ecarte du modele de plus que le seuil
+KERNEL comparer(UINT8[] ref, UINT8[] pieces, UINT8[] carte, INT32[] zones, INT larg, INT seuil)
+    x = blockIdx.x * blockDim.x + threadIdx.x
+    y = blockIdx.y * blockDim.y + threadIdx.y
+    n = blockIdx.z
+    d = ABS(pieces[n * larg * larg + y * larg + x] - ref[y * larg + x])
+    carte[n * larg * larg + y * larg + x] = 0
+    IF d > seuil
+        carte[n * larg * larg + y * larg + x] = 255
+        ATOMIC_ADD zones[n * 64 + (y / 8) * 8 + x / 8], 1
+    END
+END
+
+larg = 64
+nb = 6
+ref = ZEROS(larg * larg)
+pieces = ZEROS(nb * larg * larg)
+carte = ZEROS(nb * larg * larg)
+zones = ZEROS(nb * 64)
+
+# defauts (position tiree au hasard, taille 0 = piece saine)
+taille = [0, 2, 0, 5, 10, 3]
+defx = ZEROS(nb)
+defy = ZEROS(nb)
+FOR n = 0 UNTIL nb
+    defx[n] = 12 + rand_entier(rand_graine(n, 11), 36)
+    defy[n] = 12 + rand_entier(rand_graine(n, 12), 36)
+END
+
+LAUNCH modele <<<(8, 8), (8, 8)>>> (ref, larg)
+LAUNCH photos <<<(8, 8, nb), (8, 8)>>> (ref, pieces, defx, defy, taille, larg)
+LAUNCH comparer <<<(8, 8, nb), (8, 8)>>> (ref, pieces, carte, zones, larg, 25)
+
+PRINT ""
+PRINT "=== RAPPORT DE CONTROLE ==="
+PRINT "piece | pixels defectueux | zones touchees | decision"
+FOR n = 0 UNTIL nb
+    total = 0
+    touchees = 0
+    FOR z = 0 UNTIL 64
+        total = total + zones[n * 64 + z]
+        IF zones[n * 64 + z] > 0
+            touchees = touchees + 1
+        END
+    END
+    decision = "OK"
+    IF total > 0
+        decision = "suspecte"
+    END
+    IF total >= 10
+        decision = "DEFAUT"
+    END
+    PRINT n, "    |", total, "    |", touchees, "    |", decision
+END
+
+# la piece 4 en petit : une case = une zone de 8 x 8 pixels (# = defaut)
+PRINT ""
+PRINT "Piece 4, zone par zone :"
+FOR zy = 0 UNTIL 8
+    ligne = ""
+    FOR zx = 0 UNTIL 8
+        IF zones[4 * 64 + zy * 8 + zx] > 0
+            ligne = ligne + "# "
+        ELSE
+            ligne = ligne + ". "
+        END
+    END
+    PRINT ligne
+END
+
+# images a regarder (les pieces empilees l'une sous l'autre) et le tableau chiffre
+ECRIRE_IMAGE("vision_pieces.png", pieces, larg, larg * nb)
+ECRIRE_IMAGE("vision_defauts.png", carte, larg, larg * nb)
+ECRIRE_CSV("vision_zones.csv", zones, 64)
+PRINT ""
+PRINT "Fichiers ecrits : vision_pieces.png, vision_defauts.png, vision_zones.csv"

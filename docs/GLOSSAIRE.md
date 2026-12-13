@@ -294,7 +294,7 @@ PRINT 1e-3 * 1000
 `END` ferme un bloc : `KERNEL`, `FUNC`, `IF` (avec tous ses `ELSE IF`), `WHILE`, `FOR`. C'est l'équivalent des accolades `}` du C.
 
 ### IMPORT (la boîte à outils)
-Charge des kernels et des fonctions déjà écrits : `vecteurs`, `matrices`, `reductions`, `statistiques`, `tableaux`, `tri`, `images`, `histogrammes`, `maths`. La liste complète, avec les types : `python kuc.py --bibliotheque`. **Le mode d'emploi de chaque module, avec un exemple chacun : [BIBLIOTHEQUE.md](BIBLIOTHEQUE.md).**
+Charge des kernels et des fonctions déjà écrits : `vecteurs`, `matrices`, `reductions`, `statistiques`, `tableaux`, `tri`, `images`, `histogrammes`, `maths`, `aleatoire`. La liste complète, avec les types : `python kuc.py --bibliotheque`. **Le mode d'emploi de chaque module, avec un exemple chacun : [BIBLIOTHEQUE.md](BIBLIOTHEQUE.md).**
 
 ```kuc
 IMPORT vecteurs

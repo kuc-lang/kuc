@@ -25,6 +25,22 @@ POUR APPRENDRE (dans le dossier docs/ du depot)
     TUTORIEL.md (10 minutes), TUTORIEL_2.md (ATOMIC, SYNC, SHARED, warps, grilles 2D), BIBLIOTHEQUE.md (les IMPORT),
     GLOSSAIRE.md (chaque mot), GUIDE_KUC.md (tout le langage)
 
+NOUVEAUTES v2.32 (maths, hasard, fichiers, et un exemple complet de controle qualite)
+    IMPORT maths : exp_f, log_f, puissance_f, sin_f, cos_f, normale_f (loi normale). Ecrites en KuC avec + - * / seulement :
+    EXACTEMENT les memes resultats dans l'emulateur, en C et en OpenCL (precision d'environ 1e-15). log_f(0.0) et
+    log_f(-3.0) rendent -1e300 (valeur d'alerte) ; exp_f borne son argument a [-700, 700] ; sin_f et cos_f sont precis a
+    environ |x| * 1e-16 (radians).
+    IMPORT aleatoire : rand_graine(id, graine) donne un etat de depart a chaque thread, rand_suivant(s) l'etat suivant,
+    rand_unite_f(s) un FLOAT entre 0 et 1 (exclus), rand_entier(s, n) un entier de 0 a n - 1. Meme programme, memes
+    nombres (un test doit etre rejouable). Aucun depassement 64 bits : memes resultats partout.
+    Fichiers (programme principal seulement) : LIRE_IMAGE("a.png" ou "a.pgm"), LARGEUR_IMAGE, HAUTEUR_IMAGE,
+    ECRIRE_IMAGE("sortie.png", tableau, largeur, hauteur), LIRE_CSV, COLONNES_CSV, ECRIRE_CSV("t.csv", tableau, colonnes).
+    PNG 8 bits (gris, couleur) et PGM en lecture, PNG ou PGM gris en ecriture. Par securite : nom relatif au dossier du
+    programme (pas de chemin absolu, pas de ..) et jamais d'ecrasement d'un .kuc ou d'un .py.
+    Exemple industrial_vision : un modele de piece, des photos avec bruit et defauts tires au hasard, comparaison au modele,
+    rapport OK / suspecte / DEFAUT, images .png et tableau .csv ecrits (vu et verifie : emulateur et OpenCL simule donnent le
+    meme resultat ; essaye sur 64 x 64 pixels, pas sur 2048 x 2048).
+
 NOUVEAUTES v2.31 (textes plus faciles, honnetete sur les GPU de telephone, coloration, un exemple FLOAT32)
     Textes : « ligne = ligne + " " » et « PRINT "[" + ligne + "]" » marchent (un texte entre guillemets s'ajoute avec +) ;
     un texte dans un kernel donne un message clair.
@@ -363,7 +379,7 @@ import tempfile
 import time
 from pprint import pprint
 
-VERSION = "2.31"
+VERSION = "2.32"
 PRAGMAS_CONNUS = ('unsafe',)
 ATOMIQUES = ('ATOMIC_ADD', 'ATOMIC_MIN', 'ATOMIC_MAX')
 # Fonctions de warp : x = WARP_SUM(v). Nom -> nombre d'arguments. Une operation de warp est une
@@ -945,6 +961,10 @@ class Parser:
         if self.est('PRAGMA'):
             raise self.erreur("PRAGMA ne s'ecrit qu'avant un KERNEL, pas a l'interieur", t)
 
+        if t[0] == 'IDENT' and t[1] in FICHIERS_ECRITURE and self.tokens[self.i + 1][1] == '(':
+            appel = self.expr()                 # ECRIRE_IMAGE(...) : une instruction a part entiere
+            return ('assign', ('var', '_resultat', pos), appel, pos)
+
         if t[0] == 'IDENT':
             if t[1] in MOTS_WARP:
                 raise self.erreur(f"'{t[1]}' est fixe par le systeme : on peut le lire, "
@@ -1142,7 +1162,7 @@ class Parser:
                 args = []
                 if not self.est(')'):
                     # CAR(" .:#", i) : le premier argument peut etre un texte entre guillemets
-                    args.append(self.expr_texte() if t[1] == 'CAR' else self.expr())
+                    args.append(self.expr_texte() if (t[1] == 'CAR' or t[1] in FICHIERS_HOTE) else self.expr())
                     while self.accepter(','):
                         args.append(self.expr())
                 self.attendre(')')
@@ -1180,7 +1200,11 @@ class Parser:
 # est arrondie en simple precision.
 TYPES_SCALAIRES = ('INT', 'FLOAT', 'INT32', 'UINT8', 'FLOAT32')
 FONC_TYPES = ('INT', 'FLOAT', 'FLOAT32')      # types permis pour une FUNC (parametres et resultat)
-NOMS_RESERVES = ('ABS', 'SQRT', 'MIN', 'MAX', 'LEN', 'ZEROS', 'RANGE', 'CAR')
+# fonctions de fichiers (v2.32), programme principal seulement
+FICHIERS_HOTE = ('LIRE_IMAGE', 'LARGEUR_IMAGE', 'HAUTEUR_IMAGE', 'ECRIRE_IMAGE',
+                 'LIRE_CSV', 'COLONNES_CSV', 'ECRIRE_CSV')
+FICHIERS_ECRITURE = ('ECRIRE_IMAGE', 'ECRIRE_CSV')
+NOMS_RESERVES = ('ABS', 'SQRT', 'MIN', 'MAX', 'LEN', 'ZEROS', 'RANGE', 'CAR') + FICHIERS_HOTE
 # type -> (type C, code array.array, octets)
 STOCKAGE = {'INT': ('int64_t', 'q', 8), 'FLOAT': ('double', 'd', 8),
             'INT32': ('int32_t', 'i', 4), 'UINT8': ('uint8_t', 'B', 1),
@@ -1266,6 +1290,254 @@ def op_bits(op, g, d):
     if op == '<<':
         return entier(g << d)
     return g >> d
+
+
+# ---------------------------------------------------------------------------
+# Fichiers (v2.32) : lire/ecrire des images (PGM, PNG) et des tables (CSV), cote programme principal.
+# Regles de securite : un nom de fichier est RELATIF au dossier courant (pas de chemin absolu, pas de ..),
+# et on n'ecrase jamais un programme (.kuc, .py).
+# ---------------------------------------------------------------------------
+
+
+def _nom_fichier(nom, ecriture=False):
+    if not isinstance(nom, str) or not nom:
+        raise ErreurKuc("un nom de fichier est un texte entre guillemets : \"image.pgm\"")
+    if os.path.isabs(nom) or nom.startswith(('~', '\\')) or '..' in nom.replace('\\', '/').split('/'):
+        raise ErreurKuc(f"nom de fichier refuse : '{nom}' (un nom de fichier est relatif au dossier du "
+                        f"programme : pas de chemin absolu, pas de '..')")
+    if ecriture and nom.lower().endswith(('.kuc', '.py')):
+        raise ErreurKuc(f"ECRIRE refuse d'ecraser un programme : '{nom}'")
+    return nom
+
+
+def _lire_octets(nom):
+    nom = _nom_fichier(nom)
+    try:
+        with open(nom, 'rb') as f:
+            return f.read()
+    except FileNotFoundError:
+        raise ErreurKuc(f"fichier introuvable : '{nom}' (il doit etre dans le dossier d'ou tu lances le programme)")
+    except OSError as e:
+        raise ErreurKuc(f"lecture impossible de '{nom}' : {e.strerror or e}")
+
+
+def _pgm_lire(d, nom):
+    """PGM 'P2' (texte) ou 'P5' (binaire), 8 ou 16 bits. Rend (largeur, hauteur, pixels)."""
+    n = len(d)
+    i = 2
+    valeurs = []
+    while len(valeurs) < 3 and i < n:
+        while i < n and d[i:i + 1].isspace():
+            i += 1
+        if i < n and d[i:i + 1] == b'#':
+            while i < n and d[i:i + 1] != b'\n':
+                i += 1
+            continue
+        j = i
+        while j < n and not d[j:j + 1].isspace():
+            j += 1
+        if j > i:
+            try:
+                valeurs.append(int(d[i:j]))
+            except ValueError:
+                raise ErreurKuc(f"'{nom}' : en-tete PGM illisible")
+        i = j
+    if len(valeurs) < 3:
+        raise ErreurKuc(f"'{nom}' : en-tete PGM incomplet")
+    larg, haut, vmax = valeurs
+    if larg <= 0 or haut <= 0 or not 0 < vmax < 65536 or larg * haut > 100_000_000:
+        raise ErreurKuc(f"'{nom}' : dimensions PGM invalides ({larg} x {haut}, maximum {vmax})")
+    total = larg * haut
+    if d[:2] == b'P5':
+        i += 1                                    # un seul espace apres le maximum
+        if vmax < 256:
+            pix = list(d[i:i + total])
+        else:
+            brut = d[i:i + 2 * total]
+            pix = [(brut[2 * k] << 8) | brut[2 * k + 1] for k in range(len(brut) // 2)]
+    else:
+        try:
+            pix = [int(x) for x in d[i:].split()[:total]]
+        except ValueError:
+            raise ErreurKuc(f"'{nom}' : le PGM contient autre chose que des nombres")
+    if len(pix) < total:
+        raise ErreurKuc(f"'{nom}' : le PGM annonce {total} pixels, il n'en contient que {len(pix)}")
+    return larg, haut, pix
+
+
+def _png_lire(d, nom):
+    """PNG 8 bits sans entrelacement (gris, gris+alpha, RVB, RVBA) -> niveaux de gris."""
+    import zlib
+    if d[:8] != b'\x89PNG\r\n\x1a\n':
+        raise ErreurKuc(f"'{nom}' n'est pas un PNG")
+    i = 8
+    larg = haut = prof = typ = inter = None
+    donnees = []
+    while i + 8 <= len(d):
+        longueur, genre = struct.unpack('>I4s', d[i:i + 8])
+        corps = d[i + 8:i + 8 + longueur]
+        if genre == b'IHDR':
+            larg, haut, prof, typ, _c, _f, inter = struct.unpack('>IIBBBBB', corps)
+        elif genre == b'IDAT':
+            donnees.append(corps)
+        elif genre == b'IEND':
+            break
+        i += 12 + longueur
+    if larg is None:
+        raise ErreurKuc(f"'{nom}' : PNG sans en-tete")
+    if prof != 8 or typ not in (0, 2, 4, 6) or inter != 0:
+        raise ErreurKuc(f"'{nom}' : seuls les PNG 8 bits sans entrelacement (gris, RVB, avec ou sans "
+                        f"transparence) sont lus ; enregistre l'image dans ce format")
+    if larg * haut > 100_000_000:
+        raise ErreurKuc(f"'{nom}' : image trop grande")
+    nc = {0: 1, 2: 3, 4: 2, 6: 4}[typ]
+    try:
+        brut = zlib.decompress(b''.join(donnees))
+    except zlib.error:
+        raise ErreurKuc(f"'{nom}' : donnees PNG abimees")
+    taille = larg * nc
+    if len(brut) < (taille + 1) * haut:
+        raise ErreurKuc(f"'{nom}' : donnees PNG incompletes")
+    prec = bytearray(taille)
+    pixels = []
+    p = 0
+    for _y in range(haut):
+        f = brut[p]
+        ligne = bytearray(brut[p + 1:p + 1 + taille])
+        p += 1 + taille
+        if f == 1:
+            for k in range(nc, taille):
+                ligne[k] = (ligne[k] + ligne[k - nc]) & 255
+        elif f == 2:
+            for k in range(taille):
+                ligne[k] = (ligne[k] + prec[k]) & 255
+        elif f == 3:
+            for k in range(taille):
+                a = ligne[k - nc] if k >= nc else 0
+                ligne[k] = (ligne[k] + ((a + prec[k]) >> 1)) & 255
+        elif f == 4:
+            for k in range(taille):
+                a = ligne[k - nc] if k >= nc else 0
+                b = prec[k]
+                c = prec[k - nc] if k >= nc else 0
+                pa, pb, pc = abs(b - c), abs(a - c), abs(a + b - 2 * c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                ligne[k] = (ligne[k] + pr) & 255
+        elif f != 0:
+            raise ErreurKuc(f"'{nom}' : filtre PNG inconnu")
+        prec = ligne
+        if nc in (1, 2):
+            pixels.extend(ligne[0::nc])
+        else:
+            pixels.extend((299 * ligne[k] + 587 * ligne[k + 1] + 114 * ligne[k + 2] + 500) // 1000
+                          for k in range(0, taille, nc))
+    return larg, haut, [int(v) for v in pixels]
+
+
+def _image_lire(nom):
+    d = _lire_octets(nom)
+    if d[:2] in (b'P2', b'P5'):
+        return _pgm_lire(d, nom)
+    if d[:4] == b'\x89PNG':
+        return _png_lire(d, nom)
+    raise ErreurKuc(f"'{nom}' : format d'image inconnu (KuC lit le PGM et le PNG)")
+
+
+def _image_ecrire(nom, tab, larg, haut):
+    nom = _nom_fichier(nom, True)
+    if not isinstance(tab, list):
+        raise ErreurKuc("ECRIRE_IMAGE attend un tableau de pixels")
+    if not isinstance(larg, int) or not isinstance(haut, int) or larg <= 0 or haut <= 0:
+        raise ErreurKuc("ECRIRE_IMAGE : la largeur et la hauteur sont des entiers > 0")
+    if len(tab) < larg * haut:
+        raise ErreurKuc(f"ECRIRE_IMAGE : {larg} x {haut} = {larg * haut} pixels, le tableau n'en a que {len(tab)}")
+    octets = bytes(max(0, min(255, int(v))) for v in tab[:larg * haut])
+    bas = nom.lower()
+    if bas.endswith('.pgm'):
+        sortie = b'P5\n%d %d\n255\n' % (larg, haut) + octets
+    elif bas.endswith('.png'):
+        import zlib
+
+        def morceau(genre, corps):
+            c = genre + corps
+            return struct.pack('>I', len(corps)) + c + struct.pack('>I', zlib.crc32(c) & 0xffffffff)
+        brut = b''.join(b'\x00' + octets[y * larg:(y + 1) * larg] for y in range(haut))
+        sortie = (b'\x89PNG\r\n\x1a\n' + morceau(b'IHDR', struct.pack('>IIBBBBB', larg, haut, 8, 0, 0, 0, 0))
+                  + morceau(b'IDAT', zlib.compress(brut, 6)) + morceau(b'IEND', b''))
+    else:
+        raise ErreurKuc(f"ECRIRE_IMAGE : le nom doit finir par .png ou .pgm (pas '{nom}')")
+    try:
+        with open(nom, 'wb') as f:
+            f.write(sortie)
+    except OSError as e:
+        raise ErreurKuc(f"ecriture impossible de '{nom}' : {e.strerror or e}")
+    return larg * haut
+
+
+def _csv_nombres(nom):
+    texte = _lire_octets(nom).decode('utf-8', 'replace')
+    lignes, nb_col = [], 0
+    for brute in texte.splitlines():
+        ligne = brute.strip()
+        if not ligne or ligne.startswith('#'):
+            continue
+        jetons = [j for j in re.split(r'[;,\s]+', ligne) if j != '']
+        ligne_v = []
+        for j in jetons:
+            try:
+                ligne_v.append(int(j))
+            except ValueError:
+                try:
+                    v = float(j)
+                except ValueError:
+                    v = None
+                if v is None or v != v or v in (math.inf, -math.inf):
+                    ligne_v = None
+                    break
+                ligne_v.append(v)
+        if ligne_v is None:
+            if not lignes:
+                continue                              # une premiere ligne de titres est ignoree
+            raise ErreurKuc(f"'{nom}' : une ligne contient autre chose que des nombres : {ligne[:40]!r}")
+        if not nb_col:
+            nb_col = len(ligne_v)
+        elif len(ligne_v) != nb_col:
+            raise ErreurKuc(f"'{nom}' : les lignes n'ont pas toutes {nb_col} colonne(s)")
+        lignes.append(ligne_v)
+    return lignes, nb_col
+
+
+def _csv_ecrire(nom, tab, colonnes):
+    nom = _nom_fichier(nom, True)
+    if not isinstance(tab, list):
+        raise ErreurKuc("ECRIRE_CSV attend un tableau")
+    if not isinstance(colonnes, int) or colonnes <= 0:
+        raise ErreurKuc("ECRIRE_CSV : le nombre de colonnes est un entier > 0")
+    sortie = []
+    for k in range(0, len(tab), colonnes):
+        sortie.append(','.join(repr(v) if isinstance(v, float) else str(v) for v in tab[k:k + colonnes]))
+    try:
+        with open(nom, 'w', encoding='utf-8') as f:
+            f.write('\n'.join(sortie) + '\n')
+    except OSError as e:
+        raise ErreurKuc(f"ecriture impossible de '{nom}' : {e.strerror or e}")
+    return len(tab)
+
+
+def _fichier_appel(nom, args, exiger):
+    if nom in ('LIRE_IMAGE', 'LARGEUR_IMAGE', 'HAUTEUR_IMAGE'):
+        exiger(1)
+        larg, haut, pix = _image_lire(args[0])
+        return pix if nom == 'LIRE_IMAGE' else (larg if nom == 'LARGEUR_IMAGE' else haut)
+    if nom == 'ECRIRE_IMAGE':
+        exiger(4)
+        return _image_ecrire(args[0], args[1], args[2], args[3])
+    if nom in ('LIRE_CSV', 'COLONNES_CSV'):
+        exiger(1)
+        lignes, nb = _csv_nombres(args[0])
+        return [v for l in lignes for v in l] if nom == 'LIRE_CSV' else nb
+    exiger(3)
+    return _csv_ecrire(args[0], args[1], args[2])
 
 
 def entier(r):
@@ -1606,6 +1878,9 @@ class VerificateurTypes:
         if nom in ('ZEROS', 'RANGE'):
             raise self.err(f"{nom} n'existe pas dans un kernel type (pas d'allocation "
                            f"dynamique)", pos)
+        if nom in FICHIERS_HOTE:
+            raise self.err(f"{nom} ne s'utilise que dans le programme principal : le kernel calcule, "
+                           f"c'est l'hote qui lit et ecrit les fichiers", pos)
         tous = [self.expr(a, pos) for a in args]
         if nom in self.fonctions:
             fparams, fret, _corps = self.fonctions[nom]
@@ -3802,6 +4077,40 @@ END
 """,
 }
 
+_FUNC_ALEATOIRE_I = """
+# Nombres aleatoires (v2.32) : generateur de Park-Miller (multiplicateur 48271, modulo 2^31 - 1).
+# Rien ne depasse 64 bits : les resultats sont les memes partout, et un meme programme donne toujours
+# les memes nombres (c'est voulu : un test doit etre rejouable).
+# L'ETAT est un INT entre 1 et 2147483646. Chaque thread a le sien.
+
+# etat de depart du thread numero 'id' (deux threads voisins ont des suites sans rapport)
+FUNC INT rand_graine(INT id, INT graine)
+    h = (ABS(id) * 2654435 + ABS(graine) * 7919 + 12345) % 2147483647
+    h = (h ^ (h >> 13)) * 1274126177 % 2147483647
+    h = (h ^ (h >> 16)) * 2246822519 % 2147483647
+    h = (h ^ (h >> 15)) * 668265263 % 2147483647
+    IF h == 0
+        h = 1
+    END
+    RETURN h
+END
+
+# etat suivant
+FUNC INT rand_suivant(INT s)
+    RETURN s * 48271 % 2147483647
+END
+
+# entier de 0 a n - 1 tire de l'etat s (n <= 2147483646)
+FUNC INT rand_entier(INT s, INT n)
+    RETURN s % n
+END
+
+# nombre FLOAT strictement entre 0 et 1 (jamais 0 ni 1) tire de l'etat s
+FUNC FLOAT rand_unite_f(INT s)
+    RETURN s / 2147483647.0
+END
+"""
+
 _FUNC_ENTIERES = {
     'statistiques': """
 # moyenne entiere (division entiere) des n premieres cases
@@ -3886,6 +4195,175 @@ END
 FUNC FLOAT melange(FLOAT a, FLOAT b, FLOAT t)
     RETURN a + (b - a) * t
 END
+
+# ---- fonctions mathematiques (v2.32) : ecrites en KuC avec + - * / seulement, donc EXACTEMENT les memes
+# ---- resultats dans l'emulateur, en C et en OpenCL (precision visee : environ 1e-15 en relatif).
+
+# puissance de 2 : 2^n pour 0 <= n <= 1023 (exact)
+FUNC FLOAT deux_puissance_f(INT n)
+    p = 1.0
+    b = 2.0
+    k = n
+    WHILE k > 0
+        IF k % 2 == 1
+            p = p * b
+        END
+        k = k / 2
+        IF k > 0
+            b = b * b
+        END
+    END
+    RETURN p
+END
+
+# e puissance x (x est borne a [-700, 700] pour rester dans les nombres representables)
+FUNC FLOAT exp_f(FLOAT x)
+    y = MIN(MAX(x, -700.0), 700.0)
+    t = y * 1.4426950408889634
+    k = 0
+    IF t >= 0.0
+        k = INT(t + 0.5)
+    ELSE
+        k = INT(t - 0.5)
+    END
+    r = y - k * 0.693147180369123816490 - k * 1.90821492927058770002e-10
+    s = 1.6059043836821613e-10
+    s = s * r + 2.08767569878681e-09
+    s = s * r + 2.505210838544172e-08
+    s = s * r + 2.755731922398589e-07
+    s = s * r + 2.7557319223985893e-06
+    s = s * r + 2.48015873015873e-05
+    s = s * r + 0.0001984126984126984
+    s = s * r + 0.001388888888888889
+    s = s * r + 0.008333333333333333
+    s = s * r + 0.041666666666666664
+    s = s * r + 0.16666666666666666
+    s = s * r + 0.5
+    s = s * r + 1.0
+    s = s * r + 1.0
+    IF k >= 0
+        RETURN s * deux_puissance_f(k)
+    END
+    RETURN s / deux_puissance_f(-k)
+END
+
+# logarithme neperien ; pour x <= 0 rend -1e300 (valeur d'alerte : le logarithme n'existe pas)
+FUNC FLOAT log_f(FLOAT x)
+    IF x <= 0.0
+        RETURN -1.0e300
+    END
+    m = x
+    e = 0
+    WHILE m > 1.5
+        m = m / 2.0
+        e = e + 1
+    END
+    WHILE m < 0.75
+        m = m * 2.0
+        e = e - 1
+    END
+    s = (m - 1.0) / (m + 1.0)
+    z = s * s
+    q = 0.043478260869565216
+    q = q * z + 0.047619047619047616
+    q = q * z + 0.05263157894736842
+    q = q * z + 0.058823529411764705
+    q = q * z + 0.06666666666666667
+    q = q * z + 0.07692307692307693
+    q = q * z + 0.09090909090909091
+    q = q * z + 0.1111111111111111
+    q = q * z + 0.14285714285714285
+    q = q * z + 0.2
+    q = q * z + 0.3333333333333333
+    q = q * z + 1.0
+    RETURN e * 0.6931471805599453 + 2.0 * s * q
+END
+
+# x puissance y, pour x > 0 (sinon : x = 0 donne 0.0 si y > 0, et -1e300 dans les autres cas)
+FUNC FLOAT puissance_f(FLOAT x, FLOAT y)
+    IF x == 0.0
+        IF y > 0.0
+            RETURN 0.0
+        END
+        RETURN -1.0e300
+    END
+    IF x < 0.0
+        RETURN -1.0e300
+    END
+    RETURN exp_f(y * log_f(x))
+END
+
+# ramene un angle (radians) dans [-pi, pi] ; precise a environ |x| * 1e-16
+FUNC FLOAT angle_f(FLOAT x)
+    t = x * 0.15915494309189535
+    k = 0
+    IF t >= 0.0
+        k = INT(t + 0.5)
+    ELSE
+        k = INT(t - 0.5)
+    END
+    RETURN x - k * 6.283185307179586 - k * 2.4492935982947064e-16
+END
+
+# sinus (radians)
+FUNC FLOAT sin_f(FLOAT x)
+    r = angle_f(x)
+    IF r > 1.5707963267948966
+        r = 3.141592653589793 - r
+    END
+    IF r < -1.5707963267948966
+        r = -3.141592653589793 - r
+    END
+    z = r * r
+    s = -3.868170170630684e-23
+    s = s * z + 1.9572941063391263e-20
+    s = s * z + -8.22063524662433e-18
+    s = s * z + 2.8114572543455206e-15
+    s = s * z + -7.647163731819816e-13
+    s = s * z + 1.6059043836821613e-10
+    s = s * z + -2.505210838544172e-08
+    s = s * z + 2.7557319223985893e-06
+    s = s * z + -0.0001984126984126984
+    s = s * z + 0.008333333333333333
+    s = s * z + -0.16666666666666666
+    s = s * z + 1.0
+    RETURN r * s
+END
+
+# cosinus (radians)
+FUNC FLOAT cos_f(FLOAT x)
+    r = angle_f(x)
+    sg = 1.0
+    IF r > 1.5707963267948966
+        r = 3.141592653589793 - r
+        sg = -1.0
+    END
+    IF r < -1.5707963267948966
+        r = -3.141592653589793 - r
+        sg = -1.0
+    END
+    z = r * r
+    c = 1.6117375710961184e-24
+    c = c * z + -8.896791392450574e-22
+    c = c * z + 4.110317623312165e-19
+    c = c * z + -1.5619206968586225e-16
+    c = c * z + 4.779477332387385e-14
+    c = c * z + -1.1470745597729725e-11
+    c = c * z + 2.08767569878681e-09
+    c = c * z + -2.755731922398589e-07
+    c = c * z + 2.48015873015873e-05
+    c = c * z + -0.001388888888888889
+    c = c * z + 0.041666666666666664
+    c = c * z + -0.5
+    c = c * z + 1.0
+    RETURN sg * c
+END
+
+# nombre de loi normale (moyenne 0, ecart-type 1) a partir de DEUX nombres uniformes u1, u2 de ]0, 1[
+# (methode de Box-Muller), par exemple rand_unite_f de deux etats successifs
+FUNC FLOAT normale_f(FLOAT u1, FLOAT u2)
+    RETURN SQRT(-2.0 * log_f(u1)) * cos_f(6.283185307179586 * u2)
+END
 """,
 }
 
@@ -3898,7 +4376,8 @@ def _fabriquer_bibliotheque():
             morceaux.append(modele.replace('@s', suffixe).replace('@T', typ)
                             .replace('@Z', zero).replace('@U', un))
         biblio[nom] = "\n".join(morceaux)
-    for extra in (_SEULEMENT_ENTIERS, _FUNC_ENTIERES, _FUNC_FLOTTANTES, _MODULES_UINT8):
+    for extra in (_SEULEMENT_ENTIERS, _FUNC_ENTIERES, _FUNC_FLOTTANTES, _MODULES_UINT8,
+                  {'aleatoire': _FUNC_ALEATOIRE_I}):
         for nom, src in extra.items():
             biblio[nom] = biblio.get(nom, '') + "\n" + src
     return biblio
@@ -5814,6 +6293,8 @@ class Interprete:
             if len(args) != n:
                 raise ErreurKuc(f"{nom} attend {n} argument(s), {len(args)} recu(s)")
 
+        if nom in FICHIERS_HOTE:
+            return _fichier_appel(nom, args, exiger)
         if nom == 'ZEROS':
             exiger(1)
             if not isinstance(args[0], int) or args[0] < 0:
@@ -7666,6 +8147,120 @@ FOR ligne = 0 UNTIL 12
     d = ligne * 30
     PRINT CAR(rampe, image[d]); CAR(rampe, image[d + 1]); CAR(rampe, image[d + 2]); CAR(rampe, image[d + 3]); CAR(rampe, image[d + 4]); CAR(rampe, image[d + 5]); CAR(rampe, image[d + 6]); CAR(rampe, image[d + 7]); CAR(rampe, image[d + 8]); CAR(rampe, image[d + 9]); CAR(rampe, image[d + 10]); CAR(rampe, image[d + 11]); CAR(rampe, image[d + 12]); CAR(rampe, image[d + 13]); CAR(rampe, image[d + 14]); CAR(rampe, image[d + 15]); CAR(rampe, image[d + 16]); CAR(rampe, image[d + 17]); CAR(rampe, image[d + 18]); CAR(rampe, image[d + 19]); CAR(rampe, image[d + 20]); CAR(rampe, image[d + 21]); CAR(rampe, image[d + 22]); CAR(rampe, image[d + 23]); CAR(rampe, image[d + 24]); CAR(rampe, image[d + 25]); CAR(rampe, image[d + 26]); CAR(rampe, image[d + 27]); CAR(rampe, image[d + 28]); CAR(rampe, image[d + 29])
 END
+"""),
+    'industrial_vision': ("controle qualite d'images : modele, defauts, rapport, images .png ecrites (maths, aleatoire, fichiers)", """\
+# Industrial Vision : controle qualite sur des images (v2.32)
+# Une chaine de fabrication produit des pieces. Pour chacune on compare la photo a un modele de reference,
+# on repere les defauts, on classe la piece (OK / suspecte / DEFAUT) et on ecrit un rapport.
+# Les photos sont fabriquees ici (une piece avec un trou, du bruit, des defauts tires au hasard) :
+# pour tes vraies photos, remplace la fabrication par LIRE_IMAGE("ma_photo.png").
+IMPORT aleatoire
+
+# modele de reference : fond sombre, piece claire texturee, trou rond au centre
+KERNEL modele(UINT8[] ref, INT larg)
+    x = blockIdx.x * blockDim.x + threadIdx.x
+    y = blockIdx.y * blockDim.y + threadIdx.y
+    v = 40
+    IF x >= 8 AND x < larg - 8 AND y >= 8 AND y < larg - 8
+        v = 150 + (x * 3 + y * 5) % 16
+        dx = x - larg / 2
+        dy = y - larg / 2
+        IF dx * dx + dy * dy < 36
+            v = 40
+        END
+    END
+    ref[y * larg + x] = v
+END
+
+# photos : le modele + un peu de bruit (rand) + un defaut carre (position et taille donnees)
+KERNEL photos(UINT8[] ref, UINT8[] pieces, INT[] defx, INT[] defy, INT[] taille, INT larg)
+    x = blockIdx.x * blockDim.x + threadIdx.x
+    y = blockIdx.y * blockDim.y + threadIdx.y
+    n = blockIdx.z
+    s = rand_graine((n * larg + y) * larg + x, 2026)
+    v = ref[y * larg + x] + rand_entier(s, 7) - 3
+    IF x >= defx[n] AND x < defx[n] + taille[n] AND y >= defy[n] AND y < defy[n] + taille[n]
+        v = v - 70
+    END
+    pieces[n * larg * larg + y * larg + x] = MAX(0, v)
+END
+
+# comparaison : un pixel est defectueux si la photo s'ecarte du modele de plus que le seuil
+KERNEL comparer(UINT8[] ref, UINT8[] pieces, UINT8[] carte, INT32[] zones, INT larg, INT seuil)
+    x = blockIdx.x * blockDim.x + threadIdx.x
+    y = blockIdx.y * blockDim.y + threadIdx.y
+    n = blockIdx.z
+    d = ABS(pieces[n * larg * larg + y * larg + x] - ref[y * larg + x])
+    carte[n * larg * larg + y * larg + x] = 0
+    IF d > seuil
+        carte[n * larg * larg + y * larg + x] = 255
+        ATOMIC_ADD zones[n * 64 + (y / 8) * 8 + x / 8], 1
+    END
+END
+
+larg = 64
+nb = 6
+ref = ZEROS(larg * larg)
+pieces = ZEROS(nb * larg * larg)
+carte = ZEROS(nb * larg * larg)
+zones = ZEROS(nb * 64)
+
+# defauts (position tiree au hasard, taille 0 = piece saine)
+taille = [0, 2, 0, 5, 10, 3]
+defx = ZEROS(nb)
+defy = ZEROS(nb)
+FOR n = 0 UNTIL nb
+    defx[n] = 12 + rand_entier(rand_graine(n, 11), 36)
+    defy[n] = 12 + rand_entier(rand_graine(n, 12), 36)
+END
+
+LAUNCH modele <<<(8, 8), (8, 8)>>> (ref, larg)
+LAUNCH photos <<<(8, 8, nb), (8, 8)>>> (ref, pieces, defx, defy, taille, larg)
+LAUNCH comparer <<<(8, 8, nb), (8, 8)>>> (ref, pieces, carte, zones, larg, 25)
+
+PRINT ""
+PRINT "=== RAPPORT DE CONTROLE ==="
+PRINT "piece | pixels defectueux | zones touchees | decision"
+FOR n = 0 UNTIL nb
+    total = 0
+    touchees = 0
+    FOR z = 0 UNTIL 64
+        total = total + zones[n * 64 + z]
+        IF zones[n * 64 + z] > 0
+            touchees = touchees + 1
+        END
+    END
+    decision = "OK"
+    IF total > 0
+        decision = "suspecte"
+    END
+    IF total >= 10
+        decision = "DEFAUT"
+    END
+    PRINT n, "    |", total, "    |", touchees, "    |", decision
+END
+
+# la piece 4 en petit : une case = une zone de 8 x 8 pixels (# = defaut)
+PRINT ""
+PRINT "Piece 4, zone par zone :"
+FOR zy = 0 UNTIL 8
+    ligne = ""
+    FOR zx = 0 UNTIL 8
+        IF zones[4 * 64 + zy * 8 + zx] > 0
+            ligne = ligne + "# "
+        ELSE
+            ligne = ligne + ". "
+        END
+    END
+    PRINT ligne
+END
+
+# images a regarder (les pieces empilees l'une sous l'autre) et le tableau chiffre
+ECRIRE_IMAGE("vision_pieces.png", pieces, larg, larg * nb)
+ECRIRE_IMAGE("vision_defauts.png", carte, larg, larg * nb)
+ECRIRE_CSV("vision_zones.csv", zones, 64)
+PRINT ""
+PRINT "Fichiers ecrits : vision_pieces.png, vision_defauts.png, vision_zones.csv"
 """),
 }
 

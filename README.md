@@ -51,7 +51,7 @@ python kuc.py --aide                 # les commandes (aussi --help, -h) ; --nouv
 
 Il faut Python 3.11+ (testé sur 3.11, 3.12, 3.13) ; `gcc` est optionnel (pour `--c`), une bibliothèque OpenCL aussi (pour `--opencl-reel`). **Aucune dépendance.** Pour avoir la commande `kuc` partout : `pip install kuc` (puis `kuc --version`, `kuc exemples/addition.kuc`) ; sinon, un seul fichier : `kuc.py`.
 
-## Ce qui marche aujourd'hui (v2.31)
+## Ce qui marche aujourd'hui (v2.32)
 
 | Domaine | État |
 |---|---|
@@ -59,8 +59,9 @@ Il faut Python 3.11+ (testé sur 3.11, 3.12, 3.13) ; `gcc` est optionnel (pour `
 | Émulateur | exécute tout, **détecte les courses** (deux threads qui écrivent la même case) : c'est l'oracle de correction |
 | Générateur C | kernels typés, OpenMP, `--comparer` contre l'émulateur |
 | Générateur OpenCL | OpenCL C 1.2 ; simulateur CPU intégré ; hôte OpenCL réel en `ctypes` (aucune dépendance) |
-| Bibliothèque | `histogrammes`, `images`, `maths`, `matrices` (dont produit en tuiles), `reductions`, `statistiques`, `tableaux`, `tri`, `vecteurs` |
-| Tests | 333 tests, fuzzer émulateur/C/OpenCL |
+| Bibliothèque | `aleatoire`, `histogrammes`, `images`, `maths`, `matrices` (dont produit en tuiles), `reductions`, `statistiques`, `tableaux`, `tri`, `vecteurs` |
+| Fichiers | lire et écrire des images (`.png`, `.pgm`) et des tables (`.csv`) dans le programme principal |
+| Tests | 338 tests, fuzzer émulateur/C/OpenCL |
 
 **Validé sur un vrai GPU** (Tesla T4, OpenCL 3.0 via Colab) : plus de 110 kernels (bibliothèque, démos, exemples, programmes aléatoires) donnent exactement les mêmes résultats que l'émulateur.
 
