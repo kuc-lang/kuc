@@ -3,6 +3,34 @@
 Les décisions et les mesures de chaque version sont consignées par l'auteur dans un Document Maître (DM) ; les points importants sont repris ici.
 Les versions 1 à 2.21 s'appelaient `mini_cuda.py` (API : `kuda.py`, extension `.kuda`) ; le projet s'appelle KuC depuis la 2.22.
 
+## 2.33 — LAUNCH dans une boucle, `atan2_f`, `COPIE`, `"=" * 20`, hôte plus rapide
+Cette version rassemble les changements des étapes 2.32.1 à 2.32.6, détaillés ci-dessous. L'essentiel :
+- **`LAUNCH` dans un `FOR`, un `WHILE` ou un `IF`** du programme principal (nombre de pas variable, boucle jusqu'à convergence). Un programme qui marchait avant donne le même résultat.
+- **`IMPORT maths`** : `atan2_f`, `atan_f`, `tan_f`.
+- **Textes** : `"=" * 20` ; **tableaux** : `COPIE(a)`, erreur claire sur `x * 2` ; messages d'erreur plus clairs ; `FOR` descendant en bornes littérales refusé avec le bon modèle.
+- **Hôte plus rapide** au `LAUNCH` en C ; outil `tools/bench_industriel.py` ; README avec des mesures honnêtes.
+
+## 2.32.6 — LAUNCH dans une boucle
+- **`LAUNCH` dans un `FOR`, un `WHILE` ou un `IF`** du programme principal : avant, KuC répondait « instruction inattendue : 'LAUNCH' ». Utile pour répéter un kernel N fois (simulation pas à pas). L'en-tête `[LAUNCH nom]` n'est écrit qu'à la première exécution ; à la fin, une ligne indique le nombre total de lancements. Un `LAUNCH` à l'intérieur d'un `KERNEL` ou d'une `FUNC` reste interdit, avec un message clair. Même résultat dans l'émulateur, en C et avec `--comparer`.
+
+## 2.32.5 — tan_f, atan_f, atan2_f
+- **`IMPORT maths`** gagne `atan2_f(y, x)` (angle du point `(x, y)`, de −π à π), `atan_f(x)` et `tan_f(x)`. Écrites en KuC (`+ - * /` et `SQRT`) : mêmes résultats dans l'émulateur, en C et en OpenCL. Mesuré contre `math.atan2` de Python sur 2 000 points : écart maximal 4,4e-16. `tan_f` vaut `sin / cos` : fiable loin des multiples impairs de π/2, `±1e300` tout près (valeur d'alerte, pas d'erreur). `atan2_f(0.0, 0.0)` rend `0.0`.
+
+## 2.32.4 — Mesures et outil de banc
+- **`tools/bench_industriel.py`** : mesure le même programme (contrôle qualité de 6 images) à plusieurs tailles, en C, en C avec OpenMP et sur GPU sans émulateur ; il donne le temps total et la somme des temps de noyau, et refuse de passer pour du GPU quand aucun appareil OpenCL n'est présent.
+- **README** : mesures honnêtes (noyaux contre programme entier, T4 et Adreno 506) ; le nombre de lignes de `kuc.py` est corrigé (plus de 8 000). Aucun changement du langage ni des résultats.
+
+## 2.32.3 — COPIE et messages plus clairs
+- **`COPIE(a)`** : un vrai double d'un tableau. `b = a` ne copie pas (même tableau) : c'est maintenant documenté.
+- **Messages plus clairs** : un texte + un nombre (avec la solution : virgule ou point-virgule) ; `CAR` sur un texte vide ; un appel de fonction sans `IMPORT` ; `FOR i = 10 UNTIL 0` (bornes écrites en nombres qui ne font aucun tour) est refusé, avec le bon modèle. Une borne calculée plus petite que le début reste permise (boucle vide).
+
+## 2.32.2 — Hôte plus rapide au LAUNCH en C
+- **Moins de passes sur les tableaux d'entiers** (`INT`, `INT32`, `UINT8`) : la plage est vérifiée pendant la conversion en tableau binaire, et ce tableau sert aussi à l'envoi au C (avant, trois vérifications puis une seconde conversion à chaque `LAUNCH`). Mesuré sur `industrial_vision` en C : 1024 × 1024 de 2,3 s à 1,6 s, 2048 × 2048 de 6,2 s à 4,6 s, résultats identiques. Les messages d'erreur sont inchangés.
+
+## 2.32.1 — Répéter un texte
+- **`"=" * 20`** : un texte multiplié par un entier se répète (`PRINT "=" * 20`, `ligne = "-" * n`, `20 * "="`). Erreurs claires pour un nombre négatif, non entier, ou un texte × texte ; résultat limité à 1 million de caractères. Dans un kernel, un texte reste interdit.
+- **Un tableau avec `*` ou `+` donne une erreur claire** (`x * 2`, `x + y`) : avant, Python répétait ou collait la liste en silence (`[12, 12] * 2` donnait `[12, 12, 12, 12]`). Le calcul case par case (`x[i] * 2`) et sur les nombres n'a pas changé.
+
 ## 2.32 — Maths, hasard, fichiers, et un exemple de contrôle qualité
 - **`IMPORT maths` : `exp_f`, `log_f`, `puissance_f`, `sin_f`, `cos_f`, `normale_f`.** Écrites en KuC avec `+ - * /` seulement (pas la bibliothèque de maths de la machine) : le résultat est **identique** dans l'émulateur, en C et en OpenCL, à environ 1e-15 près du vrai résultat. Cas limites documentés : `log_f` d'un nombre ≤ 0 rend `-1e300` ; `exp_f` borne son argument à [-700, 700] ; `sin_f`/`cos_f` perdent de la précision pour de très grands angles (environ `|x| × 1e-16` d'erreur absolue).
 - **`IMPORT aleatoire`** : un état par thread (`rand_graine`, `rand_suivant`), `rand_unite_f` (un `FLOAT` entre 0 et 1, exclus), `rand_entier`. Générateur de Park–Miller après un mélange de la graine ; rien ne dépasse 64 bits ; même programme, mêmes nombres, sur les trois backends.

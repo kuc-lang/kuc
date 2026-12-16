@@ -1,4 +1,4 @@
-# GUIDE KuC (v2.32) — les commandes et comment s'en servir
+# GUIDE KuC (v2.33) — les commandes et comment s'en servir
 
 > **KuC** = *Kernel Unified Compiler*. Jusqu'à la v2.21 le projet s'appelait « mini_cuda » (fichier `mini_cuda.py`, API `kuda.py`, programmes `.kuda`). Il s'appelle maintenant **KuC** : `kuc.py`, `kuc_api.py`, programmes `.kuc`. Les anciens `mini_cuda.py` et `kuda.py` sont de petits fichiers qui redirigent vers les nouveaux ; toute extension de programme reste acceptée.
 
@@ -28,7 +28,7 @@ cd Download/KuC
 | faire tourner ce `.cl` sur le CPU et le comparer à l'émulateur | `python kuc.py --comparer --opencl prog.kuc` |
 | savoir si ton téléphone a un GPU OpenCL (v2.17) | `python kuc.py --sonde-opencl` |
 | lancer le `.cl` sur le **vrai** appareil et le comparer à l'émulateur (v2.17) | `python kuc.py --opencl-reel exemples/appareil_reel.kuc` |
-| lancer les tests | `python test_kuc.py` (attendu sur téléphone : `336/336 tests passent (2 ignores)` : le test qui demande clang et celui des anciens noms, absents du dépôt public, sont ignorés ; `337/337 tests passent (1 ignores)` si clang est installé) |
+| lancer les tests | `python test_kuc.py` (attendu sur téléphone : `343/343 tests passent (2 ignores)` : le test qui demande clang et celui des anciens noms, absents du dépôt public, sont ignorés ; `344/344 tests passent (1 ignores)` si clang est installé) |
 | valider sur un vrai OpenCL (Colab, voir 6septies) | `python valider_opencl_reel.py` |
 | lancer le fuzzer | `python fuzz_c.py 300 10` (300 programmes au hasard, graine 10) |
 | fuzzer pour OpenCL | `python fuzz_c.py 300 10 opencl` |
@@ -67,6 +67,7 @@ PRINT c                               # [2, 4, 6, 8]
 - `threadIdx` : numéro du thread dans son bloc. `blockIdx` : numéro du bloc. `blockDim` : threads par bloc.
   Numéro global : `blockIdx * blockDim + threadIdx`.
 - `LAUNCH k <<<blocs, threads>>> (arguments)`. En 2D : `<<<(3, 3), (2, 2)>>>`, puis `threadIdx.x`, `threadIdx.y`…
+- Depuis la 2.33, `LAUNCH` peut être dans un `FOR`, un `WHILE` ou un `IF` du programme principal (répéter un kernel N fois) : `FOR pas = 0 UNTIL 100` puis `LAUNCH etape <<<1, 64>>> (a, b)`. L'en-tête `[LAUNCH …]` n'apparaît qu'une fois, avec le nombre total de lancements à la fin. Dans un `KERNEL` ou une `FUNC`, c'est interdit.
 - `SHARED INT tmp[8]` : mémoire partagée du bloc ; `SYNC` : tous les threads du bloc s'attendent.
 - `SHARED INT tuile[4][8]` : mémoire partagée **2D** (4 lignes, 8 colonnes), lue et écrite avec `tuile[ligne][colonne]`.
   Chaque indice est vérifié contre sa dimension. Les dimensions sont des entiers écrits en chiffres.
@@ -143,8 +144,14 @@ total = 12 ; i = 8
 
 **Ajouter des textes** (v2.31) : dans le programme principal, un texte entre guillemets, une variable texte ou un `CAR(…)` s'ajoutent avec `+` : `ligne = ligne + CAR(rampe, v) + " "`, `PRINT "[" + ligne + "]"`. Un nombre ne s'ajoute pas à un texte (`PRINT "n =", n`).
 
+**Copier un tableau** (v2.32.3) : `b = a` ne copie PAS : `a` et `b` sont le même tableau (changer `b[0]` change aussi `a[0]`). Pour un vrai double, écris `b = COPIE(a)`.
+
+**Un `FOR` ne descend jamais** (v2.32.3) : `FOR i = a UNTIL b` compte vers le haut ; `FOR i = 10 UNTIL 0` ne ferait aucun tour, donc KuC le refuse avec un message. Pour descendre : `FOR i = 0 UNTIL 10` et utilise `9 - i`.
+
+**Répéter un texte** (v2.32.1) : `PRINT "=" * 20` affiche vingt signes `=` ; `ligne = "-" * n` fabrique une ligne de `n` tirets (le nombre est un entier ≥ 0, le résultat ≤ 1 million de caractères).
+
 **Maths, hasard et fichiers** (v2.32) :
-- `IMPORT maths` donne `exp_f`, `log_f`, `puissance_f(x, y)`, `sin_f`, `cos_f` (en radians) et `normale_f(u1, u2)` (un nombre de loi normale à partir de deux nombres de `]0, 1[`). Elles sont écrites en KuC avec `+ - * /` seulement : **résultat identique** dans l'émulateur, en C et en OpenCL (précision d'environ 1e-15). `log_f` d'un nombre négatif ou nul rend `-1e300` (valeur d'alerte, pas d'erreur).
+- `IMPORT maths` donne `exp_f`, `log_f`, `puissance_f(x, y)`, `sin_f`, `cos_f` (en radians) `tan_f`, `atan_f`, `atan2_f(y, x)` (l'angle d'un point, de −π à π) et `normale_f(u1, u2)` (un nombre de loi normale à partir de deux nombres de `]0, 1[`). Elles sont écrites en KuC avec `+ - * /` seulement : **résultat identique** dans l'émulateur, en C et en OpenCL (précision d'environ 1e-15). `log_f` d'un nombre négatif ou nul rend `-1e300` (valeur d'alerte, pas d'erreur).
 - `IMPORT aleatoire` : `rand_graine(id, graine)` donne un état de départ **à chaque thread**, `rand_suivant(s)` l'état suivant, `rand_unite_f(s)` un `FLOAT` strictement entre 0 et 1, `rand_entier(s, n)` un entier de 0 à `n - 1`. Même programme, mêmes nombres : un test reste rejouable.
 - Fichiers, **dans le programme principal** (pas dans un kernel) : `LIRE_IMAGE("photo.png")` (ou `.pgm`) rend les pixels en niveaux de gris, avec `LARGEUR_IMAGE(...)` et `HAUTEUR_IMAGE(...)` ; `ECRIRE_IMAGE("sortie.png", pixels, largeur, hauteur)` écrit un PNG ou un PGM gris (les valeurs sont ramenées entre 0 et 255) ; `LIRE_CSV("t.csv")` rend tous les nombres d'un fichier de chiffres, `COLONNES_CSV(...)` le nombre de colonnes, `ECRIRE_CSV("t.csv", tableau, colonnes)` écrit. Le nom d'un fichier est **relatif** au dossier du programme (pas de chemin absolu, pas de `..`), et on n'écrase jamais un `.kuc` ou un `.py`. En lecture, le PNG doit être en 8 bits, sans entrelacement.
 - Exemple complet qui utilise les trois : `exemples/industrial_vision.kuc` (contrôle qualité : modèle de pièce, photos avec défauts tirés au hasard, comparaison, rapport, images `.png` écrites).

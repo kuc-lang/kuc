@@ -43,6 +43,7 @@ PRINT carre(5)
 
 ### LAUNCH (donner l'ordre)
 `LAUNCH nom <<<nombre_d_équipes, peintres_par_équipe>>> (arguments)` lance un kernel. Ici : 2 équipes de 3 peintres, donc 6 threads en tout.
+Depuis la 2.33, un `LAUNCH` peut se trouver dans un `FOR`, un `WHILE` ou un `IF` du programme principal (pour répéter un kernel N fois). L'en-tête `[LAUNCH nom]` n'est écrit qu'une fois, puis une ligne finale donne le nombre de lancements. Dans un `KERNEL` ou une `FUNC`, c'est interdit.
 
 ```kuc
 KERNEL k()
@@ -271,6 +272,38 @@ END
 1
 4
 9
+```
+
+Un `FOR` **ne descend jamais** : `FOR i = 10 UNTIL 0` ne ferait aucun tour. Quand les deux bornes sont écrites en nombres, KuC le refuse avec un message qui donne la solution : pour descendre, écris `FOR i = 0 UNTIL 10` et utilise `9 - i`.
+
+### COPIE (un vrai double d'un tableau)
+`b = a` ne copie pas un tableau : `a` et `b` sont alors **le même** tableau, et changer `b[0]` change aussi `a[0]`. Pour un vrai double, écris `c = COPIE(a)`.
+
+```kuc
+a = [1, 2, 3]
+b = a
+c = COPIE(a)
+b[0] = 99
+PRINT a
+PRINT c
+```
+
+```text
+[99, 2, 3]
+[1, 2, 3]
+```
+
+### Répéter un texte (`"=" * 20`)
+Un texte multiplié par un nombre se répète. Pratique pour tracer un trait. (Un tableau, lui, n'est pas répété : `[0] * 3` donne une erreur claire.)
+
+```kuc
+PRINT "=" * 10
+PRINT "ab" * 3
+```
+
+```text
+==========
+ababab
 ```
 
 ### Nombres et bits (`0xFF`, `0b101`, `1e-9`, `&`, `|`, `^`, `~`, `<<`, `>>`)

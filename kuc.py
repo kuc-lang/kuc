@@ -25,8 +25,44 @@ POUR APPRENDRE (dans le dossier docs/ du depot)
     TUTORIEL.md (10 minutes), TUTORIEL_2.md (ATOMIC, SYNC, SHARED, warps, grilles 2D), BIBLIOTHEQUE.md (les IMPORT),
     GLOSSAIRE.md (chaque mot), GUIDE_KUC.md (tout le langage)
 
+NOUVEAUTES v2.33
+    Cette version rassemble les etapes 2.32.1 a 2.32.6 (detaillees plus bas). L'essentiel : LAUNCH dans un FOR, un WHILE
+    ou un IF du programme principal ; atan2_f, atan_f, tan_f dans IMPORT maths ; "=" * 20 ; COPIE(a) ; messages plus clairs ;
+    LAUNCH en C plus rapide cote hote.
+
+NOUVEAUTES v2.32.6 (fait partie de la 2.33)
+    LAUNCH dans une boucle : un LAUNCH peut maintenant se trouver dans un FOR, un WHILE ou un IF du programme principal
+    (avant : "instruction inattendue : 'LAUNCH'"). Utile pour les simulations qui repetent N pas. L'en-tete
+    [LAUNCH nom] n'est ecrit qu'a la premiere fois ; a la fin, une ligne dit combien de fois il a ete lance.
+    Un LAUNCH a l'interieur d'un KERNEL ou d'une FUNC reste interdit (message clair).
+
+NOUVEAUTES v2.32.5 (fait partie de la 2.33)
+    IMPORT maths : atan2_f(y, x) (angle du point (x, y), de -pi a pi, comme atan2), atan_f(x) et tan_f(x). Ecrites en
+    KuC (+ - * / et SQRT) : memes resultats dans l'emulateur, en C et en OpenCL. Mesure : atan2_f a moins de 5e-16 pres
+    (2000 points). tan_f(x) = sin / cos : fiable loin des multiples impairs de pi/2 ; tout pres, elle rend +-1e300.
+
+NOUVEAUTES v2.32.4 (fait partie de la 2.33)
+    Aucun changement du langage ni des resultats. tools/bench_industriel.py : le meme programme (controle qualite de 6
+    images) a plusieurs tailles, en C, en C avec OpenMP et sur GPU sans emulateur (temps total et temps des noyaux).
+    README : mesures honnetes (le temps du programme entier est domine par l'hote Python) et nombre de lignes corrige.
+
+NOUVEAUTES v2.32.3 (fait partie de la 2.33)
+    COPIE(a) : un vrai double d'un tableau (b = a ne copie pas : b et a sont le meme tableau). Messages plus clairs :
+    un texte + un nombre (avec la solution : virgule ou point-virgule), CAR sur un texte vide, un appel de fonction
+    sans IMPORT, et FOR i = 10 UNTIL 0 (bornes litterales qui ne font aucun tour : refuse, avec le bon modele).
+
+NOUVEAUTES v2.32.2 (fait partie de la 2.33)
+    Plus rapide au LAUNCH en C : la verification et la conversion des tableaux d'entiers (INT, INT32, UINT8) se font en
+    moins de passes (mesure : 1024 x 1024 de 2,3 s a 1,6 s ; resultats identiques).
+
+NOUVEAUTES v2.32.1 (fait partie de la 2.33)
+    Repeter un texte : PRINT "=" * 20  ou  ligne = "-" * n  (aussi 20 * "="). Le nombre doit etre un entier >= 0 ;
+    le resultat ne depasse pas 1 million de caracteres. Dans un kernel, un texte reste interdit (comme avant).
+    Un tableau avec « * » ou « + » (x * 2, x + y) donne maintenant une erreur claire : avant, Python repetait ou collait
+    la liste en silence ([12, 12] * 2 donnait [12, 12, 12, 12]).
+
 NOUVEAUTES v2.32 (maths, hasard, fichiers, et un exemple complet de controle qualite)
-    IMPORT maths : exp_f, log_f, puissance_f, sin_f, cos_f, normale_f (loi normale). Ecrites en KuC avec + - * / seulement :
+    IMPORT maths : exp_f, log_f, puissance_f, sin_f, cos_f, normale_f (loi normale) ; et depuis la 2.32.5 tan_f, atan_f, atan2_f. Ecrites en KuC avec + - * / seulement :
     EXACTEMENT les memes resultats dans l'emulateur, en C et en OpenCL (precision d'environ 1e-15). log_f(0.0) et
     log_f(-3.0) rendent -1e300 (valeur d'alerte) ; exp_f borne son argument a [-700, 700] ; sin_f et cos_f sont precis a
     environ |x| * 1e-16 (radians).
@@ -379,7 +415,7 @@ import tempfile
 import time
 from pprint import pprint
 
-VERSION = "2.32"
+VERSION = "2.33"
 PRAGMAS_CONNUS = ('unsafe',)
 ATOMIQUES = ('ATOMIC_ADD', 'ATOMIC_MIN', 'ATOMIC_MAX')
 # Fonctions de warp : x = WARP_SUM(v). Nom -> nombre d'arguments. Une operation de warp est une
@@ -511,6 +547,7 @@ class Parser:
         self.tokens = tokens
         self.i = 0
         self.dims2d = {}        # SHARED 2D du kernel en cours : nom -> (lignes, colonnes)
+        self.dans_corps = False  # vrai dans un KERNEL ou une FUNC (LAUNCH n'y est pas permis)
         self.prof_boucle = 0    # nombre de WHILE/FOR ouverts (BREAK/CONTINUE n'ont de sens que dedans)
         self.n_boucle = 0       # numerotation des variables cachees des boucles
 
@@ -623,7 +660,9 @@ class Parser:
                                  "(INT, FLOAT, INT32, UINT8, FLOAT32, et leurs versions []), ou aucun",
                                  pos_p[0], None, pos_p[1])
         params = [(nom_p, typ_p) for nom_p, typ_p, _pos in params]
+        self.dans_corps = True
         corps = self.bloc()
+        self.dans_corps = False
         self.attendre('END')
         return ('kernel', nom, params, corps, self.pos(debut))
 
@@ -655,7 +694,9 @@ class Parser:
             if nom_p in vus:
                 raise ErreurKuc(f"parametre '{nom_p}' en double", pos_p[0], None, pos_p[1])
             vus.add(nom_p)
+        self.dans_corps = True
         corps = self.bloc()
+        self.dans_corps = False
         self.attendre('END')
         return ('func', nom, [(n, t_) for n, t_, _p in params], ret, corps, self.pos(debut))
 
@@ -763,6 +804,10 @@ class Parser:
             raise self.erreur(f"FOR i = debut UNTIL fin : on attendait UNTIL, on a trouve '{trouve}'", t)
         self.avancer()
         fin = self.expr()
+        if (debut[0] == 'num' and fin[0] == 'num' and isinstance(debut[1], int) and isinstance(fin[1], int)
+                and debut[1] > fin[1]):
+            raise self.erreur(f"FOR i = {debut[1]} UNTIL {fin[1]} ne fait aucun tour : un FOR compte vers le HAUT. "
+                              f"Pour descendre, ecris FOR i = 0 UNTIL {debut[1]} et utilise {debut[1] - 1} - i", nom_tok)
         self.prof_boucle += 1
         corps = self.bloc()
         self.prof_boucle -= 1
@@ -863,7 +908,7 @@ class Parser:
         """Un texte entre guillemets (\\n = retour a la ligne, \\t = tabulation), ou une expression."""
         t = self.peek()
         if t[0] == 'TEXTE':
-            if self.i + 1 < len(self.tokens) and self.tokens[self.i + 1][1] == '+':        # "a" + x : un texte suivi d'une addition de textes
+            if self.i + 1 < len(self.tokens) and self.tokens[self.i + 1][1] in ('+', '*'):        # "a" + x, "=" * 20 : un texte suivi d'une addition de textes
                 return self.expr()
             return self.texte_litteral()
         return self.expr()
@@ -876,6 +921,12 @@ class Parser:
     def instruction(self):
         t = self.peek()
         pos = self.pos(t)
+
+        if self.est('LAUNCH'):          # v2.32.6 : LAUNCH aussi dans une boucle ou un IF du programme principal
+            if self.dans_corps:
+                raise self.erreur("LAUNCH se lance depuis le programme principal, pas depuis l'interieur "
+                                  "d'un KERNEL ou d'une FUNC", t)
+            return self.launch()
 
         if self.accepter('PRINT'):
             premier = self.item_print()
@@ -974,6 +1025,10 @@ class Parser:
                 cible = self.suite_indice(nom, ('var', nom, pos), pos)
             else:
                 cible = ('var', nom, pos)
+            if cible[0] == 'var' and self.est('('):
+                raise self.erreur(f"« {nom}(...) » : un appel de fonction se range dans une variable "
+                                  f"(ex : x = {nom}(1, 2)). Si « {nom} » vient d'une bibliotheque, ecris d'abord "
+                                  f"IMPORT nom_de_la_bibliotheque (la liste : python kuc.py --bibliotheque)", self.peek())
             self.attendre('=')
             if self.peek()[0] == 'MOT_CLE' and self.peek()[1] in OPS_WARP:
                 optok = self.avancer()
@@ -1204,7 +1259,7 @@ FONC_TYPES = ('INT', 'FLOAT', 'FLOAT32')      # types permis pour une FUNC (para
 FICHIERS_HOTE = ('LIRE_IMAGE', 'LARGEUR_IMAGE', 'HAUTEUR_IMAGE', 'ECRIRE_IMAGE',
                  'LIRE_CSV', 'COLONNES_CSV', 'ECRIRE_CSV')
 FICHIERS_ECRITURE = ('ECRIRE_IMAGE', 'ECRIRE_CSV')
-NOMS_RESERVES = ('ABS', 'SQRT', 'MIN', 'MAX', 'LEN', 'ZEROS', 'RANGE', 'CAR') + FICHIERS_HOTE
+NOMS_RESERVES = ('ABS', 'SQRT', 'MIN', 'MAX', 'LEN', 'ZEROS', 'RANGE', 'CAR', 'COPIE') + FICHIERS_HOTE
 # type -> (type C, code array.array, octets)
 STOCKAGE = {'INT': ('int64_t', 'q', 8), 'FLOAT': ('double', 'd', 8),
             'INT32': ('int32_t', 'i', 4), 'UINT8': ('uint8_t', 'B', 1),
@@ -1538,6 +1593,36 @@ def _fichier_appel(nom, args, exiger):
         return [v for l in lignes for v in l] if nom == 'LIRE_CSV' else nb
     exiger(3)
     return _csv_ecrire(args[0], args[1], args[2])
+
+
+def _msg_types(e):
+    """Message d'une operation entre types incompatibles (le plus souvent : un texte et un nombre)."""
+    op = e[1] if e is not None and e[0] == 'bin' and isinstance(e[1], str) else None
+    base = "operation invalide (types incompatibles)"
+    if op == '+':
+        return (base + " : on ne peut pas additionner un texte et un nombre. Pour les afficher ensemble, "
+                'utilise une virgule (PRINT "total :", x) ou un point-virgule (PRINT "total :"; x)')
+    if op in ('-', '/', '%'):
+        return base + f" : un texte ne se calcule pas avec « {op} »"
+    return base
+
+
+REPETITION_MAX = 1_000_000          # un texte repete ne depasse pas 1 million de caracteres
+
+
+def repeter_texte(g, d):
+    """"=" * 20 ou 20 * "=" : un texte repete n fois (n entier >= 0, resultat <= REPETITION_MAX)."""
+    if isinstance(g, str) and isinstance(d, str):
+        raise ErreurKuc('on ne peut pas multiplier un texte par un texte : '
+                        'un texte se repete avec un entier (ex : "=" * 20)')
+    texte, n = (g, d) if isinstance(g, str) else (d, g)
+    if type(n) is not int:
+        raise ErreurKuc(f'un texte se repete un nombre ENTIER de fois (ex : "=" * 20), pas {n}')
+    if n < 0:
+        raise ErreurKuc(f'on ne peut pas repeter un texte {n} fois (le nombre doit etre >= 0)')
+    if len(texte) * n > REPETITION_MAX:
+        raise ErreurKuc(f'texte trop long : {len(texte) * n} caracteres (maximum {REPETITION_MAX})')
+    return texte * n
 
 
 def entier(r):
@@ -1875,7 +1960,7 @@ class VerificateurTypes:
 
     def appel(self, e, pos):
         nom, args, ppos = e[1], e[2], e[3]
-        if nom in ('ZEROS', 'RANGE'):
+        if nom in ('ZEROS', 'RANGE', 'COPIE'):
             raise self.err(f"{nom} n'existe pas dans un kernel type (pas d'allocation "
                            f"dynamique)", pos)
         if nom in FICHIERS_HOTE:
@@ -4364,6 +4449,73 @@ END
 FUNC FLOAT normale_f(FLOAT u1, FLOAT u2)
     RETURN SQRT(-2.0 * log_f(u1)) * cos_f(6.283185307179586 * u2)
 END
+
+# tangente (radians) = sin / cos ; si cos est quasi nul (angle proche de pi/2), rend +-1e300 (valeur d'alerte)
+FUNC FLOAT tan_f(FLOAT x)
+    c = cos_f(x)
+    s = sin_f(x)
+    IF c < 1.0e-300
+        IF c > -1.0e-300
+            IF s < 0.0
+                RETURN -1.0e300
+            END
+            RETURN 1.0e300
+        END
+    END
+    RETURN s / c
+END
+
+# angle (radians, de -pi a pi) du point (x, y) : comme atan2 de la libm. atan2_f(0.0, 0.0) rend 0.0.
+# On ramene le rapport t = petit / grand dans [0, 1], on le reduit deux fois (atan t = 2 atan(t / (1 + SQRT(1 + t t)))),
+# puis une serie courte ; enfin on remet les cadrans. Seulement + - * / et SQRT : memes resultats partout.
+FUNC FLOAT atan2_f(FLOAT y, FLOAT x)
+    ax = ABS(x)
+    ay = ABS(y)
+    IF ax == 0.0
+        IF ay == 0.0
+            RETURN 0.0
+        END
+    END
+    gd = ax
+    pt = ay
+    IF ay > ax
+        gd = ay
+        pt = ax
+    END
+    t = pt / gd
+    t = t / (1.0 + SQRT(1.0 + t * t))
+    t = t / (1.0 + SQRT(1.0 + t * t))
+    z = t * t
+    a = 0.04
+    a = a * z + -0.043478260869565216
+    a = a * z + 0.047619047619047616
+    a = a * z + -0.05263157894736842
+    a = a * z + 0.058823529411764705
+    a = a * z + -0.06666666666666667
+    a = a * z + 0.07692307692307693
+    a = a * z + -0.09090909090909091
+    a = a * z + 0.1111111111111111
+    a = a * z + -0.14285714285714285
+    a = a * z + 0.2
+    a = a * z + -0.3333333333333333
+    a = a * z + 1.0
+    r = 4.0 * t * a
+    IF ay > ax
+        r = 1.5707963267948966 - r
+    END
+    IF x < 0.0
+        r = 3.141592653589793 - r
+    END
+    IF y < 0.0
+        r = -r
+    END
+    RETURN r
+END
+
+# arc tangente (de -pi/2 a pi/2)
+FUNC FLOAT atan_f(FLOAT x)
+    RETURN atan2_f(x, 1.0)
+END
 """,
 }
 
@@ -4420,9 +4572,18 @@ def _fabrique_bin(op, ka, kb):
         A, B = _operande(ka, 'a'), _operande(kb, 'b')
         if op in ('==', '!=', '<', '>', '<=', '>='):
             corps = f"        return 1 if {A} {op} {B} else 0\n"
-        elif op in ('+', '-', '*'):
+        elif op == '*':       # texte * n et tableau * n : l'ancien chemin (repeter_texte, erreur claire)
+            corps = (f"        x = {A}\n        y = {B}\n"
+                     f"        if type(x) in (str, list) or type(y) in (str, list):\n"
+                     f"            raise _Lent\n"
+                     f"        r = x * y\n"
+                     f"        if type(r) is int and (r > INT_MAX or r < INT_MIN):\n"
+                     f"            raise _Lent\n        return r\n")
+        elif op in ('+', '-'):
             corps = (f"        r = {A} {op} {B}\n"
                      f"        if type(r) is int and (r > INT_MAX or r < INT_MIN):\n"
+                     f"            raise _Lent\n"
+                     f"        if type(r) is list:\n"
                      f"            raise _Lent\n        return r\n")
         elif op == '/':
             corps = (f"        x = {A}\n        y = {B}\n"
@@ -4465,11 +4626,15 @@ def _fabrique_idx(kt, ki):
 
 
 class Interprete:
+    _emballes = {}
+    _repete = False          # v2.32.6 : ce LAUNCH a deja ete lance (boucle) -> en-tete deja ecrit
+
     def __init__(self, sortie=print, courses=True, mode_c=False, omp=False, comparer=False,
                  garder_c=False, temps=False, opencl=False, ecrire_opencl=False, reel=False,
                  reel_seul=False):
         self.mode_c, self.omp, self.comparer = mode_c or comparer or opencl, omp, comparer
         self.reel, self.hote_reel, self.hote_ko = reel or reel_seul, None, None   # v2.17 : appareil OpenCL reel
+        self._nb_lancements = {}            # v2.32.6 : combien de fois chaque LAUNCH s'est execute
         self.reel_seul = reel_seul          # v2.19 : sans emulateur (grands tableaux)
         self.garder_c, self.temps = garder_c, temps
         self.opencl, self.ecrire_opencl, self.cl_ecrits = opencl, ecrire_opencl, set()
@@ -4529,6 +4694,12 @@ class Interprete:
         return Interprete._MODULES_VERIFIES[cle]
 
     def run(self, programme):
+        self._run_corps(programme)
+        for nom, n in self._nb_lancements.values():
+            if n > 1:
+                self.out(f"[LAUNCH {nom}] lance {n} fois au total (l'en-tete n'est affiche qu'une fois)")
+
+    def _run_corps(self, programme):
         programme = self.verifier_types(programme)
         options_en_attente = set()
         for noeud in programme:
@@ -4579,6 +4750,10 @@ class Interprete:
     # ---------- lancement d'un kernel ----------
     def lancer(self, noeud):
         _, nom, grille_e, bloc_e, args_e, pos = noeud
+        # v2.32.6 : un LAUNCH dans une boucle s'execute plusieurs fois ; son en-tete n'est ecrit qu'une fois
+        fiche = self._nb_lancements.setdefault(id(noeud), [nom, 0])
+        fiche[1] += 1
+        self._repete = fiche[1] > 1
         try:
             if nom not in self.kernels:
                 raise ErreurKuc(f"kernel inconnu '{nom}'")
@@ -4600,7 +4775,9 @@ class Interprete:
                 err.ctx = 'hote'
             raise
 
-        if self.nd:
+        if self._repete:
+            pass
+        elif self.nd:
             def ff(d):
                 d = list(d)
                 while len(d) > 1 and d[-1] == 1:
@@ -4620,6 +4797,8 @@ class Interprete:
 
     # ---------- backend C (v2.3) ----------
     def _notice(self, texte):
+        if self._repete and "exactement" in texte:     # meme verdict a chaque tour d'une boucle : une seule fois
+            return
         self.out(f"  {texte}")
 
     def _compilateur(self):
@@ -4774,7 +4953,12 @@ class Interprete:
                     tampon += struct.pack('=' + STOCKAGE[typ][1], a)
                 else:
                     tampon += struct.pack('=q', len(a))
-                    tampon += array.array(STOCKAGE[typ[:-2]][1], a).tobytes()
+                    pre = self._emballes.get(id(a))
+                    if (pre is not None and pre[0] is a and len(pre[1]) == len(a)
+                            and pre[1].typecode == STOCKAGE[typ[:-2]][1]):
+                        tampon += pre[1].tobytes()           # deja converti (et verifie) par _verifier_arguments
+                    else:
+                        tampon += array.array(STOCKAGE[typ[:-2]][1], a).tobytes()
         except (OverflowError, struct.error):
             raise _Repli("une valeur ne tient pas dans 64 bits") from None
         dossier = self._dossier()
@@ -5211,6 +5395,7 @@ class Interprete:
         la ou le parametre est FLOAT ou FLOAT[] (les tableaux sont convertis EN PLACE)."""
         vus = {}
         sortie = []
+        self._emballes = {}
         for (p, typ), a in zip(params, args):
             if typ is None:
                 sortie.append(a)
@@ -5227,14 +5412,21 @@ class Interprete:
                 # v2.20 : chemin rapide (en C, sans boucle Python) quand tout est correct ;
                 # au moindre doute on retombe sur la boucle lente, qui dit PRECISEMENT quelle
                 # case est mauvaise (messages inchanges).
-                types = set(map(type, a))
                 entiers = (base == 'INT' or base in BORNES_ETROITES)
                 if entiers:
+                    # v2.32.2 : un True/False n'est pas un INT (test de type), puis UNE seule passe en C pour la plage
+                    # et la conversion : array() refuse une valeur hors plage (OverflowError : 0..255 pour UINT8,
+                    # 32 bits pour INT32, 64 bits pour INT). Le tableau binaire obtenu est garde pour l'envoi au C.
+                    types = set(map(type, a))
                     rapide = types <= {int}
-                    if rapide and base in BORNES_ETROITES and a:
-                        bas, haut = BORNES_ETROITES[base]
-                        rapide = bas <= min(a) and max(a) <= haut
+                    if rapide:
+                        try:
+                            emballe = array.array(STOCKAGE[base][1], a)
+                            self._emballes[id(a)] = (a, emballe)
+                        except (TypeError, OverflowError):
+                            rapide = False
                 else:
+                    types = set(map(type, a))
                     rapide = types <= {int, float}
                 if not rapide:
                     for k, x in enumerate(a):
@@ -5562,6 +5754,9 @@ class Interprete:
                     self._acces(tableau, i, True, cible[3])
                     tableau[i] = valeur
 
+            elif genre == 'launch':
+                self.lancer(s)
+
             elif genre == 'atomic':
                 if partage is None:
                     raise ErreurKuc(f"ATOMIC_{s[1]} n'existe que dans un kernel")
@@ -5637,8 +5832,7 @@ class Interprete:
                 err.ctx = env.get('__ctx__')
             raise
         except (TypeError, ValueError):
-            raise ErreurKuc("operation invalide (types incompatibles)",
-                             pos[0], env.get('__ctx__'), pos[1]) from None
+            raise ErreurKuc(_msg_types(None), pos[0], env.get('__ctx__'), pos[1]) from None
 
     # ---------- expressions ----------
     def indice(self, tableau, i):
@@ -5665,8 +5859,7 @@ class Interprete:
             raise
         except (TypeError, ValueError):
             if e[0] in POS_TYPES:
-                raise ErreurKuc("operation invalide (types incompatibles)",
-                                 e[-1][0], env.get('__ctx__'), e[-1][1]) from None
+                raise ErreurKuc(_msg_types(e), e[-1][0], env.get('__ctx__'), e[-1][1]) from None
             raise
 
     def _eval(self, e, env):
@@ -5728,11 +5921,16 @@ class Interprete:
                 return 1 if (self.eval(e[2], env) != 0 or self.eval(e[3], env) != 0) else 0
             g = self.eval(e[2], env)
             d = self.eval(e[3], env)
+            if op in ('+', '*') and (type(g) is list or type(d) is list):
+                raise ErreurKuc(f"un tableau ne s'utilise pas avec « {op} » : Python le repeterait ou le collerait. "
+                                f"Pour calculer sur chaque case, ecris x[i] {op} ... dans une boucle ou un kernel")
             if op == '+':
                 return entier(g + d)
             if op == '-':
                 return entier(g - d)
             if op == '*':
+                if isinstance(g, str) or isinstance(d, str):
+                    return repeter_texte(g, d)
                 return entier(g * d)
             if op == '/':
                 return entier(div_c(g, d))
@@ -5779,7 +5977,7 @@ class Interprete:
     def _a_barriere(noeud):
         """Vrai si l'arbre contient un SYNC ou un WARP_xxx (qui rendent la main : chemin lent)."""
         if isinstance(noeud, tuple):
-            if noeud and noeud[0] in ('sync', 'warp') and len(noeud) >= 2:
+            if noeud and noeud[0] in ('sync', 'warp', 'launch') and len(noeud) >= 2:
                 return True
             return any(Interprete._a_barriere(x) for x in noeud)
         if isinstance(noeud, list):
@@ -5890,8 +6088,7 @@ class Interprete:
                 err.ctx = env.get('__ctx__')
             raise
         except (TypeError, ValueError):
-            raise ErreurKuc("operation invalide (types incompatibles)",
-                             pos[0], env.get('__ctx__'), pos[1]) from None
+            raise ErreurKuc(_msg_types(None), pos[0], env.get('__ctx__'), pos[1]) from None
 
     def _c_bloc(self, instrs):
         fs = [self._c_instr(x) for x in instrs]
@@ -6130,7 +6327,10 @@ class Interprete:
                 return lambda env: 1 if (fa(env) != 0 or fb(env) != 0) else 0
             if op == '+':
                 def add(env):
-                    r = fa(env) + fb(env)
+                    a_, b_ = fa(env), fb(env)
+                    if type(a_) is list or type(b_) is list:
+                        raise _Lent            # tableau + tableau : l'ancien chemin donne l'erreur claire
+                    r = a_ + b_
                     if type(r) is int and (r > INT_MAX or r < INT_MIN):
                         raise _Lent
                     return r
@@ -6144,7 +6344,10 @@ class Interprete:
                 return sub
             if op == '*':
                 def mul(env):
-                    r = fa(env) * fb(env)
+                    a_, b_ = fa(env), fb(env)
+                    if type(a_) is str or type(b_) is str or type(a_) is list or type(b_) is list:
+                        raise _Lent            # texte * n, tableau * n : l'ancien chemin donne les memes erreurs
+                    r = a_ * b_
                     if type(r) is int and (r > INT_MAX or r < INT_MIN):
                         raise _Lent
                     return r
@@ -6300,6 +6503,11 @@ class Interprete:
             if not isinstance(args[0], int) or args[0] < 0:
                 raise ErreurKuc("ZEROS attend un entier >= 0")
             return [0] * args[0]
+        if nom == 'COPIE':           # b = COPIE(a) : un VRAI double du tableau (b = a ne copie pas : meme tableau)
+            exiger(1)
+            if not isinstance(args[0], list):
+                raise ErreurKuc("COPIE attend un tableau : b = COPIE(a)")
+            return list(args[0])
         if nom == 'RANGE':
             if len(args) == 1:
                 return list(range(args[0]))
@@ -6309,6 +6517,8 @@ class Interprete:
             exiger(2)
             if not isinstance(args[0], str) or isinstance(args[1], (str, list)) or not isinstance(args[1], int):
                 raise ErreurKuc("CAR attend un texte puis un entier : CAR(\" .:#\", 2)")
+            if not args[0]:
+                raise ErreurKuc("CAR : le texte est vide (il n'a aucun caractere) : verifie qu'il a ete rempli avant")
             if not 0 <= args[1] < len(args[0]):
                 raise ErreurKuc(f"CAR : l'indice {args[1]} est hors du texte (il a {len(args[0])} caracteres, de 0 a "
                                 f"{len(args[0]) - 1})")

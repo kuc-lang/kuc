@@ -363,7 +363,7 @@ def cli_demos_et_options():
         assert mc.main([]) == 0
         assert mc.main(['--bidon']) == 2
         assert mc.main(['--version']) == 0
-    assert mc.VERSION == "2.32"
+    assert mc.VERSION == "2.33"
 
 
 # ----------------------------------------------------------------------
@@ -1202,7 +1202,7 @@ def c_fuzz_court_emulateur_contre_c():
 
 @test
 def version_et_options_2_5():
-    assert mc.VERSION == "2.32"
+    assert mc.VERSION == "2.33"
     for o in ('--c', '--omp', '--comparer', '--ecrire-c', '--temps'):
         assert o in mc.OPTIONS_CONNUES, o
     assert len(mc.DEMOS) == 38
@@ -2591,7 +2591,7 @@ def opencl_ecrire_fichiers_et_cli():
                 assert mc.main(['--ecrire-opencl', 'p.kuc']) == 0
             assert "opencl/somme_carres.cl" in tampon.getvalue().replace('\\', '/'), tampon.getvalue()
             texte = open(os.path.join('opencl', 'somme_carres.cl')).read()
-            assert texte.startswith("/* Genere par kuc 2.32") and "__kernel void somme_carres(" in texte
+            assert texte.startswith("/* Genere par kuc 2.33") and "__kernel void somme_carres(" in texte
             assert "f_somme_i_l(" in texte and "atom_add(" in texte
             r = _clang_cl(texte)
             assert r in (None, ''), r
@@ -5200,6 +5200,88 @@ def v231_un_texte_litteral_s_ajoute_a_une_ligne_et_un_print_accepte_le_plus():
 
 
 @test
+def v2321_repeter_un_texte_avec_etoile():
+    sorties = []
+    src = ('PRINT "=" * 20\nn = 5\nPRINT "-" * n; " fin"\nt = "ab" * 3\nPRINT t\nPRINT 3 * "xy"\n'
+           'PRINT "a" * 0; "|"\n')
+    mc.executer(src, sorties.append, courses=False)
+    texte = "\n".join(str(x) for x in sorties)
+    assert "=" * 20 in texte and "----- fin" in texte and "ababab" in texte and "xyxyxy" in texte and "|" in texte, texte
+    for mauvais, mot in (('PRINT "=" * -2\n', "repeter"), ('PRINT "a" * "b"\n', "texte par un texte"),
+                         ('PRINT "a" * 2.5\n', "ENTIER"), ('PRINT "=" * 1000000000000\n', "trop long")):
+        try:
+            mc.executer(mauvais, lambda *_: None, courses=False)
+        except mc.ErreurKuc as e:
+            assert mot in str(e), (mauvais, str(e))
+        else:
+            assert False, mauvais
+    # dans un kernel un texte reste interdit
+    try:
+        mc.executer('KERNEL k(INT[] a)\n  a[0] = 1 * "x"\nEND\nx = ZEROS(1)\nLAUNCH k <<<1,1>>> (x)\n', lambda *_: None, courses=False)
+    except mc.ErreurKuc as e:
+        assert "texte" in str(e)
+    else:
+        assert False
+
+
+@test
+def v2321_un_tableau_avec_etoile_ou_plus_donne_une_erreur_claire():
+    for src in ('x = [12, 12]\nPRINT x * 2\n', 'x = [12, 12]\nPRINT x + x\n', 'PRINT ["="] * 2\n',
+                'x = ZEROS(3)\ny = x * 2\n', 'x = ZEROS(3)\nPRINT 2 * x\n'):
+        try:
+            mc.executer(src, lambda *_: None, courses=False)
+        except mc.ErreurKuc as e:
+            assert "tableau" in str(e) and "x[i]" in str(e), (src, str(e))
+        else:
+            assert False, src
+    sorties = []                      # les calculs case par case et sur les nombres restent corrects
+    mc.executer('x = [12, 12]\nPRINT x[0] * 2\nPRINT x[0] + x[1]\nPRINT LEN(x) * 2\n', sorties.append, courses=False)
+    assert [str(v) for v in sorties][-3:] == ["24", "24", "4"], sorties
+
+
+@test
+def v2322_tableaux_entiers_verifies_en_une_passe_memes_erreurs_et_memes_resultats():
+    src = ('KERNEL k(UINT8[] a, INT32[] b, INT[] c)\n  i = threadIdx.x\n  a[i] = a[i] + 1\n  b[i] = b[i] * 2\n  c[i] = c[i] + i\nEND\n'
+           'a = [1, 2, 3]\nb = [10, 20, 30]\nc = [100, 200, 300]\nLAUNCH k <<<1, 3>>> (a, b, c)\nPRINT a\nPRINT b\nPRINT c\n')
+    for mode in (dict(mode_c=True), dict(mode_c=True, comparer=True)):
+        sorties = []
+        mc.executer(src, sorties.append, courses=False, **mode)
+        assert [str(x) for x in sorties][-3:] == ["[2, 3, 4]", "[20, 40, 60]", "[100, 201, 302]"], sorties
+    for mauvais, mot in (("a = [1, 256, 3]", "hors de la plage"), ("a = [1, 2.5, 3]", "a[1]"), ("a = [1, -1, 3]", "hors de la plage")):
+        src2 = ('KERNEL k(UINT8[] a)\n  a[threadIdx.x] = 1\nEND\n' + mauvais + '\nLAUNCH k <<<1, 3>>> (a)\n')
+        try:
+            mc.executer(src2, lambda *_: None, courses=False, mode_c=True)
+        except mc.ErreurKuc as e:
+            assert mot in str(e), (mauvais, str(e))
+        else:
+            assert False, mauvais
+
+
+@test
+def v2323_copie_et_messages_plus_clairs():
+    sorties = []
+    mc.executer('a = [1, 2]\nb = COPIE(a)\nb[0] = 99\nc = a\nc[1] = 7\nPRINT a\nPRINT b\nPRINT c\n', sorties.append, courses=False)
+    assert [str(x) for x in sorties][-3:] == ["[1, 7]", "[99, 2]", "[1, 7]"], sorties
+    cas = (('PRINT COPIE(5)\n', "COPIE attend un tableau"),
+           ('KERNEL k(INT[] t)\n  x = COPIE(t)\nEND\nt = ZEROS(2)\nLAUNCH k <<<1, 1>>> (t)\n', "n'existe pas dans un kernel"),
+           ('PRINT "a" + 1\n', "virgule"),
+           ('t = ""\nPRINT CAR(t, 0)\n', "le texte est vide"),
+           ('add_i(1, 2)\n', "IMPORT"),
+           ('FOR i = 10 UNTIL 0\n  PRINT i\nEND\n', "compte vers le HAUT"))
+    for src, mot in cas:
+        try:
+            mc.executer(src, lambda *_: None, courses=False)
+        except mc.ErreurKuc as e:
+            assert mot in str(e), (src, str(e))
+        else:
+            assert False, src
+    # un FOR dont la borne n'est pas un nombre ecrit reste permis (boucle vide sans erreur)
+    sorties = []
+    mc.executer('n = 0\nFOR i = 5 UNTIL n\n  PRINT i\nEND\nPRINT "ok"\n', sorties.append, courses=False)
+    assert [str(x) for x in sorties] == ["ok"], sorties
+
+
+@test
 def v230_ordre_des_variantes_et_documents_parlent_de_l_adreno():
     assert set(mc.MUL_ORDRE) == set(mc.MUL_VARIANTES) and mc.MUL_ORDRE[0] == 'mem'
     for nom in ('CHANGELOG.md', 'README.md'):
@@ -5210,6 +5292,19 @@ def v230_ordre_des_variantes_et_documents_parlent_de_l_adreno():
                 assert ('2.30' in texte or mc.VERSION in texte) and ('mem' in texte or nom == 'README.md')
                 assert "pas encore résolu" not in texte
                 break
+
+
+@test
+def v2324_bench_industriel_tourne_en_c_et_donne_138():
+    import shutil, subprocess, tempfile
+    outil = os.path.join(_RACINE, 'tools', 'bench_industriel.py')
+    if not os.path.exists(outil) or not shutil.which('gcc'):
+        return
+    with tempfile.TemporaryDirectory() as dossier:
+        r = subprocess.run([sys.executable, outil, '64', '--sans-opencl'], capture_output=True, text=True, cwd=dossier, timeout=300)
+        assert r.returncode == 0, r.stderr[-300:]
+        assert '64x64' in r.stdout and r.stdout.count('138') >= 2, r.stdout[-400:]
+        assert 'ERREUR' not in r.stdout, r.stdout[-400:]
 
 
 @test
@@ -5282,6 +5377,71 @@ def v232_exp_log_sin_cos_puissance_precis_et_meme_resultat_dans_les_trois_backen
     sortie_c = []
     mc.executer(MATHS_SRC, sortie_c.append, courses=False, mode_c=True)
     assert [l for l in sortie_c if isinstance(l, list)] == sortie
+
+
+ATAN_SRC = """IMPORT maths
+KERNEL fn(FLOAT[] y, FLOAT[] x, FLOAT[] a, FLOAT[] t)
+    i = blockIdx.x * blockDim.x + threadIdx.x
+    a[i] = atan2_f(y[i], x[i])
+    t[i] = tan_f(x[i] * 0.3)
+END
+y = ZEROS(128)
+x = ZEROS(128)
+FOR i = 0 UNTIL 128
+    y[i] = ((i * 37) % 128 - 64) / 7.0
+    x[i] = ((i * 53) % 128 - 64) / 5.0
+END
+a = ZEROS(128)
+t = ZEROS(128)
+LAUNCH fn<<<1, 128>>>(y, x, a, t)
+PRINT a
+PRINT t
+"""
+
+
+@test
+def v2325_atan2_atan_et_tan_precis_et_meme_resultat_dans_les_trois_backends():
+    sortie = [l for l in lancer(ATAN_SRC) if isinstance(l, list)]
+    assert len(sortie) == 2, sortie
+    a, t = sortie
+    for i in range(128):
+        yi = ((i * 37) % 128 - 64) / 7.0
+        xi = ((i * 53) % 128 - 64) / 5.0
+        assert abs(a[i] - math.atan2(yi, xi)) <= 4e-16 * 8, (yi, xi, a[i], math.atan2(yi, xi))
+        r = math.tan(xi * 0.3)
+        if abs(math.cos(xi * 0.3)) > 0.05:
+            assert abs(t[i] - r) <= 1e-12 * max(1.0, abs(r)), (xi, t[i], r)
+    s = lancer('IMPORT maths\nPRINT atan2_f(0.0, 0.0), atan2_f(0.0, -1.0) == 3.141592653589793, '
+               'atan2_f(1.0, 0.0) == 1.5707963267948966, atan2_f(-1.0, 0.0) == -1.5707963267948966, '
+               'ABS(atan_f(1.0) - 0.7853981633974483) < 1.0e-15, atan2_f(1.0, 1e300) > 0.0, atan2_f(1e300, 1.0) > 1.5')
+    assert s == ["0.0 1 1 1 1 1 1"], s
+    (e, ee, _), (o, eo, _) = _cl(ATAN_SRC)
+    assert ee is None and eo is None and e == o
+    exiger_c()
+    sortie_c = []
+    mc.executer(ATAN_SRC, sortie_c.append, courses=False, mode_c=True)
+    assert [l for l in sortie_c if isinstance(l, list)] == sortie
+
+
+@test
+def v2326_launch_dans_une_boucle_et_erreur_dans_un_kernel():
+    src = ("KERNEL ajoute(INT[] a, INT n)\n    i = blockIdx.x * blockDim.x + threadIdx.x\n"
+           "    IF i < n\n        a[i] = a[i] + 1\n    END\nEND\n"
+           "a = ZEROS(8)\nFOR pas = 0 UNTIL 5\n    LAUNCH ajoute <<<1, 8>>> (a, 8)\nEND\n"
+           "k = 0\nWHILE k < 2\n    LAUNCH ajoute <<<1, 8>>> (a, 8)\n    k = k + 1\nEND\n"
+           "IF a[0] == 7\n    LAUNCH ajoute <<<1, 8>>> (a, 8)\nEND\nPRINT a")
+    s = lancer(src)
+    assert [l for l in s if isinstance(l, list)] == [[8] * 8], s
+    entetes = [l for l in s if isinstance(l, str) and l.startswith("[LAUNCH ajoute] 1 bloc")]
+    assert len(entetes) == 3, s          # une fois par instruction LAUNCH, pas par tour
+    assert any("lance 5 fois" in l for l in s if isinstance(l, str)), s
+    assert any("lance 2 fois" in l for l in s if isinstance(l, str)), s
+    exiger_c()
+    sc = []
+    mc.executer(src, sc.append, courses=False, mode_c=True)
+    assert [l for l in sc if isinstance(l, list)] == [[8] * 8], sc
+    m = erreur("KERNEL k(INT[] a)\n    LAUNCH k <<<1, 1>>> (a)\nEND").message
+    assert "programme principal" in m, m
 
 
 @test

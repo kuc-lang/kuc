@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kuc"
-version = "2.32"
+version = "2.33"
 description = "KuC (Kernel Unified Compiler) : un langage de noyaux de calcul parallele, en Python pur, sans dependance. Emulateur, C (OpenMP) et OpenCL."
 readme = "README.md"
 requires-python = ">=3.11"

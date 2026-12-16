@@ -51,7 +51,7 @@ python kuc.py --aide                 # les commandes (aussi --help, -h) ; --nouv
 
 Il faut Python 3.11+ (testé sur 3.11, 3.12, 3.13) ; `gcc` est optionnel (pour `--c`), une bibliothèque OpenCL aussi (pour `--opencl-reel`). **Aucune dépendance.** Pour avoir la commande `kuc` partout : `pip install kuc` (puis `kuc --version`, `kuc exemples/addition.kuc`) ; sinon, un seul fichier : `kuc.py`.
 
-## Ce qui marche aujourd'hui (v2.32)
+## Ce qui marche aujourd'hui (v2.33)
 
 | Domaine | État |
 |---|---|
@@ -61,7 +61,7 @@ Il faut Python 3.11+ (testé sur 3.11, 3.12, 3.13) ; `gcc` est optionnel (pour `
 | Générateur OpenCL | OpenCL C 1.2 ; simulateur CPU intégré ; hôte OpenCL réel en `ctypes` (aucune dépendance) |
 | Bibliothèque | `aleatoire`, `histogrammes`, `images`, `maths`, `matrices` (dont produit en tuiles), `reductions`, `statistiques`, `tableaux`, `tri`, `vecteurs` |
 | Fichiers | lire et écrire des images (`.png`, `.pgm`) et des tables (`.csv`) dans le programme principal |
-| Tests | 338 tests, fuzzer émulateur/C/OpenCL |
+| Tests | 345 tests, fuzzer émulateur/C/OpenCL |
 
 **Validé sur un vrai GPU** (Tesla T4, OpenCL 3.0 via Colab) : plus de 110 kernels (bibliothèque, démos, exemples, programmes aléatoires) donnent exactement les mêmes résultats que l'émulateur.
 
@@ -71,6 +71,8 @@ Il faut Python 3.11+ (testé sur 3.11, 3.12, 3.13) ; `gcc` est optionnel (pour `
 
 - Noyau seul, GPU T4 contre C sur 2 cœurs : de ×23 à ×3 300 selon le programme. Attention : le C garde ses vérifications d'exécution, le GPU non.
 - Programme entier (listes Python comprises) : seulement ×1,0 à ×4,5, car le temps est dominé par les listes Python et les copies.
+- Un exemple complet, `industrial_vision` (contrôle qualité de 6 images) à 2048 × 2048, sur une T4 (Colab, un seul programme, version 2.32) : environ 3,7 ms dans les noyaux GPU, mais environ 13 s pour le programme entier, parce que le côté hôte est fait de listes Python. Refais la mesure chez toi : `python tools/bench_industriel.py`.
+- Sur un GPU de téléphone (Adreno 506, un seul appareil) : environ 1 s de noyaux à 256 × 256 pour ce même programme, soit pas plus rapide que le C sur le processeur du téléphone.
 - `FLOAT` est un `double` : une T4 y est limitée par ses unités 64 bits (≈ 39 Gflops mesurés). Utilise `FLOAT32` pour un vrai `float`.
 - L'émulateur est un interpréteur Python : sûr, **lent** (de l'ordre de la dizaine de microsecondes par thread).
 
@@ -78,7 +80,7 @@ Il faut Python 3.11+ (testé sur 3.11, 3.12, 3.13) ; `gcc` est optionnel (pour `
 
 - Pas de passe d'**optimisation** sur l'AST (seulement des chemins rapides à l'exécution).
 - Deux sorties seulement : le C et l'OpenCL.
-- Tout le compilateur tient dans **un seul fichier** (`kuc.py`, plus de 7 000 lignes) : pratique à copier et à lire d'une traite.
+- Tout le compilateur tient dans **un seul fichier** (`kuc.py`, plus de 8 000 lignes) : pratique à copier et à lire d'une traite.
 - Pas de vraie mémoire d'appareil persistante : les tableaux repartent des listes Python à chaque `LAUNCH`.
 - Le détecteur de courses est dynamique (il voit les courses *qui se produisent*, pas toutes celles qui pourraient se produire).
 
@@ -115,4 +117,4 @@ Lis [docs/BIEN_DEMARRER.md](docs/BIEN_DEMARRER.md) puis [CONTRIBUTING.md](CONTRI
 
 ## English summary
 
-**KuC (Kernel Unified Compiler)** is an open-source, dependency-free kernel language written in pure Python. One program runs in an emulator (with a data-race detector, used as the correctness oracle), compiles to C (gcc/OpenMP) and to OpenCL C 1.2, and runs on real OpenCL devices through a `ctypes` host. It was built entirely on an Android phone (a Tecno Camon 19). It is validated against a real GPU (Tesla T4) on 110+ kernels with bit-identical results. Current limits: the emulator is slow, there is no AST optimizer yet, and the compiler is a single ~6,700-line file. Quick start: `python kuc.py --exemples && python kuc.py exemples/addition.kuc`. Licensed under Apache-2.0. See [CONTRIBUTING.md](CONTRIBUTING.md) (French, English welcome).
+**KuC (Kernel Unified Compiler)** is an open-source, dependency-free kernel language written in pure Python. One program runs in an emulator (with a data-race detector, used as the correctness oracle), compiles to C (gcc/OpenMP) and to OpenCL C 1.2, and runs on real OpenCL devices through a `ctypes` host. It was built entirely on an Android phone (a Tecno Camon 19). It is validated against a real GPU (Tesla T4) on 110+ kernels with bit-identical results. Current limits: the emulator is slow, there is no AST optimizer yet, and the compiler is a single ~8,400-line file. Quick start: `python kuc.py --exemples && python kuc.py exemples/addition.kuc`. Licensed under Apache-2.0. See [CONTRIBUTING.md](CONTRIBUTING.md) (French, English welcome).

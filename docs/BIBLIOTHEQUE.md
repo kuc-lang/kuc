@@ -25,7 +25,7 @@ Quelques habitudes communes à presque tous les outils :
 |---|---|---|
 | additionner, multiplier, mettre à l'échelle des tableaux | `vecteurs` | `add_i`, `sub_i`, `mul_i`, `scale_i`, `saxpy_i` (et `_f`) |
 | un calcul simple sur un nombre (carré, plafond, pgcd, puissance) | `maths` | `carre_i`, `borner_i`, `signe_i`, `pgcd`, `puissance`, `melange` |
-| exponentielle, logarithme, sinus, cosinus, puissance à virgule, loi normale | `maths` | `exp_f`, `log_f`, `sin_f`, `cos_f`, `puissance_f`, `normale_f` |
+| exponentielle, logarithme, sinus, cosinus, tangente, angle d'un point (arc tangente), puissance à virgule, loi normale | `maths` | `exp_f`, `log_f`, `sin_f`, `cos_f`, `puissance_f`, `normale_f`, `tan_f`, `atan_f`, `atan2_f` |
 | des nombres au hasard, rejouables, un état par thread | `aleatoire` | `rand_graine`, `rand_suivant`, `rand_unite_f`, `rand_entier` |
 | la somme, le minimum, le maximum, un décompte dans un tableau | `tableaux` | `somme_i`, `minimum_i`, `maximum_i`, `compter_i`, `produit_scalaire_i` (et `_f`) |
 | la moyenne, la variance, l'écart-type | `statistiques` | `moyenne_i/_f`, `etendue_i/_f`, `variance_f`, `ecart_type_f`, `covariance_f` |
@@ -88,7 +88,7 @@ PRINT melange(0.0, 10.0, 0.25)
 
 ### `maths` (suite) — exponentielle, logarithme, sinus, cosinus
 
-`exp_f(x)`, `log_f(x)`, `sin_f(x)`, `cos_f(x)` (en radians), `puissance_f(x, y)` (= x puissance y, pour x > 0) et `normale_f(u1, u2)`. Elles sont écrites en KuC avec `+ - * /` seulement : le résultat est **le même** dans l'émulateur, en C et en OpenCL, à environ 1e-15 près du vrai résultat (`sin_f` et `cos_f` : environ `|x| × 1e-16` d'erreur absolue, donc bonnes pour des angles raisonnables). Deux aides sont aussi disponibles : `deux_puissance_f(n)` (2 puissance `n`, exact, pour `n` de 0 à 1023) et `angle_f(x)` (ramène un angle dans `[-π, π]`). Cas limites : `log_f` d'un nombre négatif ou nul rend `-1e300` (valeur d'alerte, pas une erreur) ; `exp_f` borne son argument entre -700 et 700.
+`exp_f(x)`, `log_f(x)`, `sin_f(x)`, `cos_f(x)` (en radians), `puissance_f(x, y)` (= x puissance y, pour x > 0) et `normale_f(u1, u2)`. Elles sont écrites en KuC avec `+ - * /` seulement : le résultat est **le même** dans l'émulateur, en C et en OpenCL, à environ 1e-15 près du vrai résultat (`sin_f` et `cos_f` : environ `|x| × 1e-16` d'erreur absolue, donc bonnes pour des angles raisonnables). Deux aides sont aussi disponibles : `deux_puissance_f(n)` (2 puissance `n`, exact, pour `n` de 0 à 1023) et `angle_f(x)` (ramène un angle dans `[-π, π]`). `tan_f(x)` (en radians) est `sin_f(x) / cos_f(x)` : fiable loin des multiples impairs de π/2, et `±1e300` tout près (valeur d'alerte). `atan2_f(y, x)` rend l'angle du point `(x, y)`, de −π à π (`atan2_f(1.0, 1.0)` est π/4) ; `atan_f(x)` est son cas `x` sur 1. Écart mesuré contre Python sur 2 000 points : moins de 5e-16 ; `atan2_f(0.0, 0.0)` rend `0.0`. Cas limites : `log_f` d'un nombre négatif ou nul rend `-1e300` (valeur d'alerte, pas une erreur) ; `exp_f` borne son argument entre -700 et 700.
 
 ```kuc
 IMPORT maths
