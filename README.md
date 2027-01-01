@@ -32,6 +32,9 @@ KuC ne cherche pas (encore) à égaler la vitesse de CUDA sur du matériel haut 
 1. [docs/TUTORIEL.md](docs/TUTORIEL.md) : ton premier programme, en 10 minutes, sans rien connaître des GPU.
    (English readers: [docs/QUICKSTART_EN.md](docs/QUICKSTART_EN.md), a one-page quick start.)
 2. [docs/TUTORIEL_2.md](docs/TUTORIEL_2.md) : `ATOMIC`, `SYNC`, `SHARED`, les warps et les grilles 2D, chacun par **le problème qu'il résout**.
+   Pour apprendre **en écrivant ses propres programmes**, jusqu'à un petit film : [docs/TP.md](docs/TP.md) (sept Travaux Pratiques).
+
+   Puis, au choix : [docs/TUTORIEL_3.md](docs/TUTORIEL_3.md) (le son et la FFT), [docs/TUTORIEL_4.md](docs/TUTORIEL_4.md) (images animées et vidéo), [docs/TUTORIEL_5.md](docs/TUTORIEL_5.md) (les outils pour comprendre un programme), [docs/TUTORIEL_6.md](docs/TUTORIEL_6.md) (complexes, équations différentielles, racines, systèmes).
 3. [docs/BIBLIOTHEQUE.md](docs/BIBLIOTHEQUE.md) : le mode d'emploi de chaque `IMPORT`, un exemple par module.
 4. [docs/GLOSSAIRE.md](docs/GLOSSAIRE.md) : chaque mot de KuC expliqué. [docs/GUIDE_KUC.md](docs/GUIDE_KUC.md) : le guide complet du langage.
 
@@ -46,22 +49,23 @@ python kuc.py --comparer exemples/addition.kuc   # émulateur ET C : sont-ils d'
 python kuc.py --ecrire-opencl exemples/opencl.kuc # écrit le .cl pour un GPU
 python kuc.py --opencl-reel exemples/appareil_reel.kuc  # lance sur un vrai appareil OpenCL
 python kuc.py --bibliotheque         # la bibliothèque (IMPORT) avec les types
+python kuc.py --aide ABS             # l'aide d'un mot du langage (ou d'un outil : --aide tri_i), avec exemple
 python kuc.py --aide                 # les commandes (aussi --help, -h) ; --nouveautes : l'historique
 ```
 
 Il faut Python 3.11+ (testé sur 3.11, 3.12, 3.13) ; `gcc` est optionnel (pour `--c`), une bibliothèque OpenCL aussi (pour `--opencl-reel`). **Aucune dépendance.** Pour avoir la commande `kuc` partout : `pip install kuc` (puis `kuc --version`, `kuc exemples/addition.kuc`) ; sinon, un seul fichier : `kuc.py`.
 
-## Ce qui marche aujourd'hui (v2.33)
+## Ce qui marche aujourd'hui (v2.39)
 
 | Domaine | État |
 |---|---|
-| Langage | `IF`/`ELSE IF`, `WHILE`, `FOR`, nombres `0xFF` `1e-9`, opérateurs bit à bit, `PRINT` de plusieurs valeurs, `KERNEL`, `FUNC`, grilles 1D/2D/3D, `SHARED` (1D/2D), `SYNC`, `ATOMIC_*`, fonctions de warp (`WARP_SUM`…), types `INT`, `FLOAT`, `INT32`, `UINT8`, `FLOAT32` |
+| Langage | `IF`/`ELSE IF`, `WHILE`, `FOR`, nombres `0xFF` `1e-9`, opérateurs bit à bit, `PRINT` de plusieurs valeurs, `KERNEL`, `FUNC`, grilles 1D/2D/3D, `SHARED` (1D/2D), `SYNC`, `ATOMIC_*`, fonctions de warp (`WARP_SUM`…), types `INT`, `FLOAT`, `INT32`, `UINT8`, `FLOAT32`, `COMPLEX` (nombres complexes dans les kernels), `TOUCHE()`/`DOIGT()` (clavier, doigt) |
 | Émulateur | exécute tout, **détecte les courses** (deux threads qui écrivent la même case) : c'est l'oracle de correction |
 | Générateur C | kernels typés, OpenMP, `--comparer` contre l'émulateur |
 | Générateur OpenCL | OpenCL C 1.2 ; simulateur CPU intégré ; hôte OpenCL réel en `ctypes` (aucune dépendance) |
-| Bibliothèque | `aleatoire`, `histogrammes`, `images`, `maths`, `matrices` (dont produit en tuiles), `reductions`, `statistiques`, `tableaux`, `tri`, `vecteurs` |
-| Fichiers | lire et écrire des images (`.png`, `.pgm`) et des tables (`.csv`) dans le programme principal |
-| Tests | 345 tests, fuzzer émulateur/C/OpenCL |
+| Bibliothèque | `aleatoire`, `cumuls`, `fourier` (FFT), `histogrammes`, `images`, `maths`, `matrices` (dont produit en tuiles), `reductions`, `sons` (notes, écho, filtres, WAV), `video` (images, AVI avec son), `complexes`, `equadiff` (Runge-Kutta, Lorenz…), `calcul` (intégrales, dérivées, interpolation), `polynomes` (racines complexes), `algebre` (systèmes, inverse, valeurs propres), `statistiques`, `tableaux`, `tri`, `vecteurs` |
+| Fichiers | lire et écrire des images (`.png`, `.pgm`), des tables (`.csv`), des sons (`.wav`) et des vidéos (`.avi`, image par image) dans le programme principal |
+| Tests | 426 tests, fuzzer émulateur/C/OpenCL |
 
 **Validé sur un vrai GPU** (Tesla T4, OpenCL 3.0 via Colab) : plus de 110 kernels (bibliothèque, démos, exemples, programmes aléatoires) donnent exactement les mêmes résultats que l'émulateur.
 
@@ -94,7 +98,7 @@ tools/            fuzz_c.py (fuzzer), bench_*.py (mesures), valider_opencl_reel.
 exemples/         programmes .kuc prêts à lancer
 CONTRIBUTING.md   comment contribuer (dont le certificat d'origine : fichier DCO) ; CODE_OF_CONDUCT.md
 notebooks/        carnets Google Colab (GPU réel)
-docs/             TUTORIEL.md, QUICKSTART_EN.md, TUTORIEL_2.md, BIBLIOTHEQUE.md, GLOSSAIRE.md, GUIDE_KUC.md (tout le langage), ARCHITECTURE.md
+docs/             TUTORIEL.md, QUICKSTART_EN.md, TUTORIEL_2.md, TUTORIEL_3.md, TUTORIEL_4.md, TUTORIEL_5.md, TUTORIEL_6.md, TP.md et TP_1.md à TP_7.md (Travaux Pratiques), UN_PROGRAMME_PLUSIEURS_CIBLES.md (émulateur, C, OpenCL : ce qui est vérifié), BIBLIOTHEQUE.md, GLOSSAIRE.md, GUIDE_KUC.md (tout le langage), ARCHITECTURE.md
 ```
 
 ## Tests

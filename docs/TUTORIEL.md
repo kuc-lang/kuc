@@ -153,8 +153,10 @@ La correction : chaque peintre écrit dans **sa** case, `sortie[threadIdx] = thr
 Tu sais écrire une consigne, la lancer, partager un tableau blanc et éviter une course. Pour aller plus loin :
 
 - [**Tutoriel 2**](TUTORIEL_2.md) : `ATOMIC`, `SYNC`, `SHARED`, les warps et les grilles 2D, chacun présenté par **le problème qu'il résout**.
+- [**Tutoriel 3**](TUTORIEL_3.md) (le son et la FFT), [**tutoriel 4**](TUTORIEL_4.md) (images animées et vidéo) et [**tutoriel 5**](TUTORIEL_5.md) (les outils pour comprendre un programme : `--verifier`, `--pas-a-pas`, `--formater`, `--console`) ; [**tutoriel 6**](TUTORIEL_6.md) : les mathématiques (complexes, équations différentielles, racines, systèmes).
+- Quand tu fais une faute de frappe, KuC propose le bon mot (« Tu voulais peut-être 'total' ? »). Un programme qui ne marche pas : `python kuc.py prog.kuc --verifier` cherche les soupçons avant de lancer.
 - [**La bibliothèque**](BIBLIOTHEQUE.md) : le mode d'emploi de chaque `IMPORT`, avec un exemple pour chacun.
-- `python kuc.py --exemples` écrit 26 exemples dans `exemples/`, du plus simple au plus complexe.
+- `python kuc.py --exemples` écrit 27 exemples dans `exemples/`, du plus simple au plus complexe.
 - `python kuc.py --aide` (ou `--help`, ou `-h`) liste les commandes.
 - `python kuc.py --c addition.kuc` : le même programme, traduit en C (plus rapide sur de gros tableaux).
 - `python kuc.py --comparer addition.kuc` : vérifie que l'émulateur et le C donnent le **même** résultat.

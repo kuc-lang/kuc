@@ -20,7 +20,7 @@ Ce document décrit comment `kuc.py` est organisé.
   │ de courses    │              │ (ctypes, réel)  │
   └───────────────┴──────────────┴─────────────────┘
        │
-  BIBLIOTHEQUE (IMPORT) : histogrammes, images, maths, matrices, reductions,
+  BIBLIOTHEQUE (IMPORT) : cumuls, histogrammes, images, maths, matrices, reductions,
                           statistiques, tableaux, tri, vecteurs
   OUTILS : émulateur, bench_*.py, fuzz_c.py, valider_opencl_reel.py, CLI
 ```

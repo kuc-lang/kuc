@@ -105,6 +105,28 @@ Un tableau que **les threads d'un même bloc** peuvent lire et écrire. Les autr
 
 **Pour quoi faire ?** Pour que les peintres d'une équipe **s'échangent des valeurs** (sommes, décalages, morceaux de matrices). Un problème concret, avec ce qui casse sans lui : [tutoriel 2](TUTORIEL_2.md), étape 2.
 
+### LOCAL (le carnet de chaque peintre)
+Un **petit tableau privé** : chaque thread a le sien, que les autres ne voient jamais, rempli de zéros au départ. Il se déclare au début du kernel, avec une taille constante de 1 à 64 : `LOCAL INT v[4]`. Chaque accès `v[i]` est **vérifié** contre la taille. **Pour quoi faire ?** Garder quelques valeurs de travail (les voisins d'une fourmi, une petite liste à trier) sans réserver un grand tableau global. **Limite :** un kernel qui a un `LOCAL` accepte au plus 256 threads par bloc (fais plusieurs blocs).
+
+```kuc
+KERNEL somme_ponderee(INT[] sortie)
+    LOCAL INT v[3]
+    i = threadIdx
+    v[0] = i
+    v[1] = i * 10
+    v[2] = i * 100
+    sortie[i] = v[0] + v[1] + v[2]
+END
+
+sortie = ZEROS(4)
+LAUNCH somme_ponderee <<<1, 4>>> (sortie)
+PRINT sortie
+```
+
+```text
+[0, 111, 222, 333]
+```
+
 ### SYNC (le feu rouge)
 Tous les threads du bloc s'arrêtent et attendent que les autres soient arrivés. **Obligatoire** entre « j'écris sur le tableau blanc » et « je lis ce que les autres ont écrit » (règle d'or : **écrire → SYNC → lire**). Sans lui, KuC détecte la course ; sur un vrai GPU, tu lirais une valeur périmée sans aucun message. Voir le [tutoriel 2](TUTORIEL_2.md), étape 2.
 
@@ -327,7 +349,7 @@ PRINT 1e-3 * 1000
 `END` ferme un bloc : `KERNEL`, `FUNC`, `IF` (avec tous ses `ELSE IF`), `WHILE`, `FOR`. C'est l'équivalent des accolades `}` du C.
 
 ### IMPORT (la boîte à outils)
-Charge des kernels et des fonctions déjà écrits : `vecteurs`, `matrices`, `reductions`, `statistiques`, `tableaux`, `tri`, `images`, `histogrammes`, `maths`, `aleatoire`. La liste complète, avec les types : `python kuc.py --bibliotheque`. **Le mode d'emploi de chaque module, avec un exemple chacun : [BIBLIOTHEQUE.md](BIBLIOTHEQUE.md).**
+Charge des kernels et des fonctions déjà écrits : `vecteurs`, `matrices`, `reductions`, `statistiques`, `tableaux`, `tri`, `cumuls`, `images`, `histogrammes`, `maths`, `aleatoire`, `fourier`, `sons`, `video`, `complexes`, `equadiff`, `calcul`, `polynomes`, `algebre`. La liste complète, avec les types : `python kuc.py --bibliotheque`. **Le mode d'emploi de chaque module, avec un exemple chacun : [BIBLIOTHEQUE.md](BIBLIOTHEQUE.md).**
 
 ```kuc
 IMPORT vecteurs
@@ -344,6 +366,56 @@ PRINT c
 [5, 7, 9]
 ```
 
+## Les mots plus récents
+
+### COMPLEX (les nombres à deux parties)
+Un nombre complexe s'écrit avec **deux** nombres : sa partie réelle et sa partie imaginaire. Dans un kernel, `COMPLEX(a, b)` en fabrique un, et on peut les additionner, multiplier… avec `+ - * /`. Une liste `COMPLEX[]` range les paires l'une derrière l'autre : `[réel0, imaginaire0, réel1, imaginaire1…]`, donc 2 cases par nombre. `ABS(z)` donne la distance de `z` à zéro. Ici, `3 + 4i` multiplié par lui-même puis mesuré, et `1 + 1i` de même :
+
+```kuc
+KERNEL module(COMPLEX[] z, FLOAT[] m)
+    i = threadIdx
+    m[i] = ABS(z[i] * z[i])
+END
+
+z = ZEROS(4)
+z[0] = 3.0
+z[1] = 4.0
+z[2] = 1.0
+z[3] = 1.0
+m = ZEROS(2)
+LAUNCH module <<<1, 2>>> (z, m)
+PRINT m
+```
+
+```text
+[25.0, 2.0]
+```
+
+`(3 + 4i)²` a pour distance au zéro 25, et `(1 + i)²` en a 2. Un exemple complet : la fractale du [TP 7](TP_7.md).
+
+### OUVRIR_VIDEO, AJOUTER_IMAGE, FERMER_VIDEO (écrire une vidéo)
+Une vidéo est une suite d'images. `OUVRIR_VIDEO("film.avi", largeur, hauteur, images_par_seconde, canaux)` ouvre le fichier, `AJOUTER_IMAGE(tableau)` y range une image, `FERMER_VIDEO()` le termine et rend le nombre d'images. Voir les [TP 4 à 7](TP.md).
+
+```kuc
+img = ZEROS(8 * 8)
+OUVRIR_VIDEO("petit.avi", 8, 8, 10, 1)
+FOR k = 0 UNTIL 5
+    AJOUTER_IMAGE(img)
+END
+n = FERMER_VIDEO()
+PRINT n, "images"
+```
+
+```text
+5 images
+```
+
+### LIRE_SON, ECRIRE_SON, TAUX_SON (les fichiers de son)
+`ECRIRE_SON("a.wav", son, taux)` écrit un son (une liste de nombres de -1.0 à 1.0) dans un fichier WAV ; `LIRE_SON("a.wav")` le relit ; `TAUX_SON("a.wav")` dit combien d'échantillons par seconde. Voir le [TP 6](TP_6.md).
+
+### TOUCHE, DOIGT (le clavier et le doigt)
+`TOUCHE()` rend le code de la touche appuyée (0 s'il n'y en a pas) ; `DOIGT()` dit si un doigt touche l'écran, `DOIGT_X()` et `DOIGT_Y()` où. Pour les programmes interactifs, comme les jeux : voir le [guide](GUIDE_KUC.md).
+
 ## Récapitulatif
 
 | Mot | Rôle | Image |
@@ -357,3 +429,6 @@ PRINT c
 | `ATOMIC_ADD` | addition sans conflit | le tourniquet |
 | `WARP_SUM` | somme sur 32 threads | l'équipe de 32 qui se parle |
 | `IMPORT` | charge la bibliothèque | la boîte à outils |
+
+### SLEEP et EFFACER (attendre, effacer l'écran)
+`SLEEP(0.5)` fait une pause d'une demi-seconde (de 0 à 60 secondes). `EFFACER()` efface l'écran du terminal. Ensemble, ils permettent d'animer : on dessine une image, on fait `SLEEP`, on fait `EFFACER`, on redessine. Ils ne s'écrivent que dans le programme principal, jamais dans un `KERNEL` ni une `FUNC`.

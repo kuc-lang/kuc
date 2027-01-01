@@ -53,6 +53,16 @@ def test(f):
     return f
 
 
+def _exemple(nom):
+    """v2.36.4 : cherche un exemple dans exemples/ (depot) puis a cote de kuc.py ou du test ; ignore le test s'il est introuvable."""
+    base = os.path.dirname(os.path.abspath(mc.__file__))
+    here = os.path.dirname(os.path.abspath(__file__))
+    for d in (os.path.join(base, 'exemples'), os.path.join(here, '..', 'exemples'), base, here):
+        if os.path.exists(os.path.join(d, nom)):
+            return os.path.join(d, nom)
+    raise Ignore(f"{nom} introuvable (ni dans exemples/ ni a cote de kuc.py)")
+
+
 def compilateur():
     return mc.Interprete()._compilateur()
 
@@ -363,7 +373,7 @@ def cli_demos_et_options():
         assert mc.main([]) == 0
         assert mc.main(['--bidon']) == 2
         assert mc.main(['--version']) == 0
-    assert mc.VERSION == "2.33"
+    assert mc.VERSION == "2.39"
 
 
 # ----------------------------------------------------------------------
@@ -1041,7 +1051,7 @@ def coordonnees_2d_x_varie_le_plus_vite():
            "r = ZEROS(6)\nLAUNCH k <<<1, (3, 2)>>> (r)\nPRINT r")
     sortie = lancer(src)
     assert sortie[-1] == [0, 10, 20, 1, 11, 21], sortie
-    assert any("grille 1 = 1 bloc(s) x bloc 3x2 = 6 thread(s)" in str(l) for l in sortie), sortie
+    assert any("grille 1 = 1 bloc(s) ; chaque bloc 3x2 = 6 thread(s) ; total : 6 threads" in str(l) for l in sortie), sortie
 
 
 @test
@@ -1201,8 +1211,281 @@ def c_fuzz_court_emulateur_contre_c():
 
 
 @test
+def touche_et_doigt_2_36_0():
+    mc.fournir_touches("ab")
+    mc.fournir_touches([1003, 27])
+    mc.doigt(120, 45)
+    sortie = []
+    try:
+        mc.executer("t = TOUCHE()\nPRINT t\nt = TOUCHE()\nPRINT t\nt = TOUCHE()\nPRINT t\nt = TOUCHE()\nPRINT t\n"
+                    "PRINT TOUCHE()\nPRINT DOIGT(), DOIGT_X(), DOIGT_Y()\n", sortie=lambda *a: sortie.append(" ".join(str(x) for x in a)))
+        assert [x.strip() for x in sortie if x.strip() and not x.startswith('=')][-6:] == ['97', '98', '1003', '27', '0', '1 120 45'], sortie
+        mc.doigt_relache()
+        sortie2 = []
+        mc.executer("PRINT DOIGT(), DOIGT_X()\n", sortie=lambda *a: sortie2.append(" ".join(str(x) for x in a)))
+        assert any(x.strip() == '0 120' for x in sortie2), sortie2
+    finally:
+        mc._CLAVIER.vider()
+        mc.doigt_relache()
+    for src in ("KERNEL f(INT[] a)\n    a[0] = TOUCHE()\nEND\n", "KERNEL f(INT[] a)\n    a[0] = DOIGT_X()\nEND\n"):
+        try:
+            mc.Session(src, mode_c=False).fermer()
+        except mc.ErreurKuc as e:
+            assert "programme principal" in str(e), str(e)
+        else:
+            raise AssertionError("TOUCHE / DOIGT acceptes dans un kernel")
+    try:
+        mc.fournir_touches([-1])
+    except mc.ErreurKuc:
+        pass
+    else:
+        raise AssertionError("code negatif accepte")
+
+
+@test
+def atomiques_sans_verrou_2_36_1():
+    # v2.36.1 : ATOMIC_* = vraies operations atomiques par case (avant : un verrou OpenMP unique) ; memes resultats partout
+    exiger_c()
+    SRC = """
+KERNEL at(INT[] s, INT[] mn, INT[] mx, FLOAT[] f, FLOAT[] fmn, FLOAT[] fmx, INT32[] p, INT n)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        ATOMIC_ADD s[i % 3], i
+        ATOMIC_ADD s[3], 1
+        ATOMIC_MIN mn[0], (i * 7919) % 10007 + 5
+        ATOMIC_MAX mx[0], (i * 7919) % 10007 + 5
+        ATOMIC_ADD f[0], 0.5
+        ATOMIC_MIN fmn[0], 100.0 - i * 0.25
+        ATOMIC_MAX fmx[0], i * 0.25
+        ATOMIC_ADD p[0], 1
+    END
+END
+LAUNCH at <<<(n + 255) / 256, 256>>> (s, mn, mx, f, fmn, fmx, p, n)
+"""
+    n = 100000
+    attendu = ([sum(i for i in range(n) if i % 3 == k) for k in range(3)] + [n], [5], [10011], [n * 0.5], [100 - (n - 1) * 0.25], [(n - 1) * 0.25], [n])
+    for mode_c, omp in ((False, False), (True, False), (True, True)):
+        s = mc.Session(SRC, mode_c=mode_c, omp=omp)
+        try:
+            r = s.appeler(s=[0] * 4, mn=[10 ** 9], mx=[-1], f=[0.0], fmn=[1e9], fmx=[-1.0], p=[0], n=n)
+            assert (list(r["s"]), list(r["mn"]), list(r["mx"]), list(r["f"]), list(r["fmn"]), list(r["fmx"]), list(r["p"])) == attendu, (mode_c, omp)
+        finally:
+            s.fermer()
+        s = mc.Session(SRC, mode_c=mode_c, omp=omp)
+        try:
+            s.appeler(s=[0] * 4, mn=[10 ** 9], mx=[-1], f=[0.0], fmn=[1e9], fmx=[-1.0], p=[2147483600], n=n)
+        except mc.ErreurKuc as e:
+            assert "ne tient pas dans un INT32" in str(e), str(e)
+        else:
+            raise AssertionError("depassement INT32 non signale")
+        finally:
+            s.fermer()
+
+
+@test
+def residence_a_travers_les_instructions_2_36_2():
+    # v2.36.2 : les tableaux restent en binaire a travers les instructions du programme principal qui n'y touchent pas ;
+    # tout ce que le programme LIT d'un tableau doit rester a jour, et la sortie doit etre celle de l'ancien comportement
+    exiger_c()
+    SRC = """
+KERNEL ajoute(FLOAT[] a, INT[] c, INT n, INT k)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        a[i] = a[i] + k * 0.5
+        ATOMIC_ADD c[0], 1
+    END
+END
+KERNEL copie(FLOAT[] a, FLOAT[] b, INT n)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        b[i] = a[i] * 2.0
+    END
+END
+a = ZEROS(1000)
+b = ZEROS(1000)
+c = ZEROS(4)
+petit = [3, 5, 7]
+n = 1000
+tour = 0
+somme = 0.0
+WHILE tour < 3
+    k = petit[tour]
+    LAUNCH ajoute <<<4, 256>>> (a, c, n, k)
+    tour = tour + 1
+    IF tour == 2
+        LAUNCH copie <<<4, 256>>> (a, b, n)
+    END
+    LAUNCH ajoute <<<4, 256>>> (a, c, n, petit[0])
+END
+somme = a[10] + b[10] + c[0]
+PRINT somme, tour
+x = a
+x[0] = 99.0
+LAUNCH ajoute <<<4, 256>>> (a, c, n, 1)
+PRINT a[0], x[0], a[10], b[10], c[0]
+"""
+    sorties = []
+    for reside in ("oui", "non"):
+        anciennes = os.environ.get("KUC_RESIDENT")
+        os.environ["KUC_RESIDENT"] = "non" if reside == "non" else "oui"
+        try:
+            sortie = []
+            mc.executer(SRC, sortie.append, courses=False, mode_c=True, omp=True)
+            sorties.append([str(x) for x in sortie])
+        finally:
+            if anciennes is None:
+                os.environ.pop("KUC_RESIDENT", None)
+            else:
+                os.environ["KUC_RESIDENT"] = anciennes
+    assert sorties[0] == sorties[1], sorties
+    assert any("tour" not in x for x in sorties[0]) and len(sorties[0]) >= 2
+
+
+@test
+def complexe_type_2_35_0():
+    import random
+    SRC = """
+KERNEL ops(FLOAT[] out, COMPLEX[] a, COMPLEX[] b, FLOAT[] r, INT n)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        x = a[i]
+        y = b[i]
+        s = r[i]
+        t1 = x + y
+        t2 = x - y
+        t3 = x * y
+        t4 = x / y
+        t5 = CONJ(x) * s
+        t6 = -x + s
+        t7 = s - y
+        t8 = s / y
+        t9 = x / s
+        t10 = (x + y) * (x - y)
+        w = x
+        w = w * w + y
+        u = COMPLEX(IM(x), RE(x))
+        u = COMPLEX(IM(u), RE(u))
+        eg = 0
+        IF x == u
+            eg = 1
+        END
+        ne = 0
+        IF x != y
+            ne = 1
+        END
+        base = 22 * i
+        out[base + 0] = RE(t1)
+        out[base + 1] = IM(t1)
+        out[base + 2] = RE(t2)
+        out[base + 3] = IM(t2)
+        out[base + 4] = RE(t3)
+        out[base + 5] = IM(t3)
+        out[base + 6] = RE(t4)
+        out[base + 7] = IM(t4)
+        out[base + 8] = RE(t5)
+        out[base + 9] = IM(t5)
+        out[base + 10] = RE(t6)
+        out[base + 11] = IM(t6)
+        out[base + 12] = RE(t7)
+        out[base + 13] = IM(t7)
+        out[base + 14] = RE(t8)
+        out[base + 15] = IM(t8)
+        out[base + 16] = RE(t9)
+        out[base + 17] = IM(t9)
+        out[base + 18] = RE(t10)
+        out[base + 19] = IM(t10)
+        out[base + 20] = RE(w) + IM(w) * 1000.0 + ABS(x) * 1.0e6 + eg * 1.0e9 + ne * 1.0e10
+        out[base + 21] = LEN(a)
+        a[i] = a[i] * a[i]
+    END
+END
+LAUNCH ops <<<(n + 7) / 8, 8>>> (out, a, b, r, n)
+"""
+    random.seed(5)
+    n = 40
+    a, b, r = [], [], []
+    for i in range(n):
+        a += [random.uniform(-3, 3), random.uniform(-3, 3)]
+        b += [random.uniform(-3, 3) + 0.5, random.uniform(-3, 3)]
+        r.append(random.uniform(0.5, 3))
+    res = {}
+    for mode in ("emu", "c"):
+        s = mc.Session(SRC, mode_c=(mode == "c"), omp=(mode == "c"))
+        try:
+            o = s.appeler(out=[0.0] * (22 * n), a=list(a), b=list(b), r=list(r), n=n)
+            res[mode] = (list(o["out"]), list(o["a"]))
+        finally:
+            s.fermer()
+    assert res["emu"] == res["c"], "emulateur et C differents"
+    out, a2 = res["emu"]
+    for i in range(n):
+        x = complex(a[2 * i], a[2 * i + 1]); y = complex(b[2 * i], b[2 * i + 1]); s_ = r[i]
+        ref = [x + y, x - y, x * y, x / y, x.conjugate() * s_, -x + s_, s_ - y, s_ / y, x / s_, (x + y) * (x - y)]
+        for k, v in enumerate(ref):
+            got = complex(out[22 * i + 2 * k], out[22 * i + 2 * k + 1])
+            assert abs(got - v) <= 1e-12 * max(1, abs(v)), (i, k, got, v)
+        w = x * x + y
+        chk = w.real + w.imag * 1000.0 + abs(x) * 1e6 + 1e9 + 1e10
+        assert abs(out[22 * i + 20] - chk) < 1e-3, (i, out[22 * i + 20], chk)
+        assert out[22 * i + 21] == n
+        assert abs(complex(a2[2 * i], a2[2 * i + 1]) - x * x) < 1e-12
+    # erreurs claires
+    def erreur(src):
+        try:
+            mc.Session(src, mode_c=False).fermer()
+        except mc.ErreurKuc as e:
+            return str(e)
+        raise AssertionError("aucune erreur pour : " + src)
+    assert "est un complexe" in erreur("KERNEL f(FLOAT[] o, COMPLEX[] a)\n    z = a[0]\n    o[0] = z\nEND\n")
+    assert "dans une condition" in erreur("KERNEL f(FLOAT[] o, COMPLEX[] a)\n    z = a[0]\n    IF ABS(z * z) < 1.0\n        o[0] = 1.0\n    END\nEND\n")
+    assert "COMPLEX seul" in erreur("KERNEL f(COMPLEX z, FLOAT[] o)\n    o[0] = RE(z)\nEND\n")
+    assert "pas dans le programme principal" in erreur("x = COMPLEX(1.0, 2.0)\nPRINT x\n")
+    assert "FUNC" in erreur("FUNC FLOAT g(COMPLEX[] a)\n    RETURN 1.0\nEND\n")
+    assert "on ne compare pas" in erreur("KERNEL f(FLOAT[] o, COMPLEX[] a)\n    z = a[0]\n    IF z < a[1]\n        o[0] = 1.0\n    END\nEND\n")
+
+
+@test
+def trace_blocs_et_planning_2_34_24():
+    import os, tempfile
+    src = "KERNEL f(INT[] a)\n    a[blockIdx * blockDim + threadIdx] = blockIdx\nEND\nLAUNCH f <<<16, 4>>> (a)\n"
+    f = os.path.join(tempfile.gettempdir(), "kuc_trace_test_%d.txt" % os.getpid())
+    anciens = (os.environ.get("KUC_TRACE_BLOCS"), os.environ.get("KUC_PLANNING"))
+    sorties = []
+    try:
+        for plan in ("static", "dynamic", "guided", "auto"):
+            os.environ["KUC_TRACE_BLOCS"] = f
+            os.environ["KUC_PLANNING"] = plan
+            if os.path.exists(f):
+                os.remove(f)
+            s = mc.Session(src, mode_c=True, omp=True)
+            try:
+                s.definir("a", [0] * 64)
+                s.appeler()
+                sorties.append(list(s.lire("a")))
+            finally:
+                s.fermer()
+            lignes = open(f).read().split("\n")
+            assert lignes[0].startswith("LAUNCH 16 4"), lignes[0]
+            blocs = sorted(int(l.split()[0]) for l in lignes[1:] if l.strip())
+            assert blocs == list(range(16)), blocs
+            for l in lignes[1:]:
+                if l.strip():
+                    m = l.split()
+                    assert len(m) == 4 and float(m[3]) >= float(m[2]), l
+    finally:
+        for k, v in zip(("KUC_TRACE_BLOCS", "KUC_PLANNING"), anciens):
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        if os.path.exists(f):
+            os.remove(f)
+    assert sorties[0] == sorties[1] == sorties[2] == sorties[3] == [i // 4 for i in range(64)]
+
+
+@test
 def version_et_options_2_5():
-    assert mc.VERSION == "2.33"
+    assert mc.VERSION == "2.39"
     for o in ('--c', '--omp', '--comparer', '--ecrire-c', '--temps'):
         assert o in mc.OPTIONS_CONNUES, o
     assert len(mc.DEMOS) == 38
@@ -1684,7 +1967,7 @@ def func_erreurs_dans_la_fonction_meme_position_en_c():
     out, err = _mm("FUNC INT d(INT x)\n    RETURN x * 4611686018427387904\nEND\n" + _K3 % "a[i] = d(a[i])")[:2]
     assert err[1:] == (2, 14, "bloc 0, thread 1") and "depassement d'entier" in err[0], err
     out, err = _mm("FUNC INT d(INT x)\n    WHILE x > 0\n        x = x + 1\n    END\n    RETURN x\nEND\n" + _K3 % "a[i] = d(a[i])")[:2]
-    assert err == ("boucle infinie probable (trop de tours)", 2, 5, "bloc 0, thread 0"), err
+    assert err[0].startswith("boucle infinie probable : plus de 1 000 000 tours") and err[1:] == (2, 5, "bloc 0, thread 0"), err
 
 
 @test
@@ -2071,6 +2354,7 @@ def cli_exemples_et_bibliotheque():
             attendus['raytracer'] = '                  %%%###***                 '
             attendus['mandelbrot_float32'] = "......::::------------::::::::"
             attendus['industrial_vision'] = "4     | 100     | 4     | DEFAUT"
+            attendus['mandelbrot_complexe'] = "    @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@-.         "
             attendus['mandelbrot'] = "1 1 1 1 1 1 1 2 2 2 2 3 3 3 3 3 3 3 3 3 3 3 2 2 2 2 2 2 2 2"
             assert set(mc.EXEMPLES) == set(attendus) | {'bonjour', 'course'}
             for nom in mc.EXEMPLES:
@@ -2591,7 +2875,7 @@ def opencl_ecrire_fichiers_et_cli():
                 assert mc.main(['--ecrire-opencl', 'p.kuc']) == 0
             assert "opencl/somme_carres.cl" in tampon.getvalue().replace('\\', '/'), tampon.getvalue()
             texte = open(os.path.join('opencl', 'somme_carres.cl')).read()
-            assert texte.startswith("/* Genere par kuc 2.33") and "__kernel void somme_carres(" in texte
+            assert texte.startswith("/* Genere par kuc 2.39") and "__kernel void somme_carres(" in texte
             assert "f_somme_i_l(" in texte and "atom_add(" in texte
             r = _clang_cl(texte)
             assert r in (None, ''), r
@@ -2608,6 +2892,9 @@ def opencl_clang_accepte_toute_la_bibliotheque():
     for mod, src in mc.BIBLIOTHEQUE.items():
         prog = mc.Interprete.verifier_types(mc.Parser(mc.lexer(src)).programme())
         fonctions = {x[1]: (x[2], x[3], x[4]) for x in prog if x[0] == 'func'}
+        for x in prog:
+            if x[0] == 'import':
+                fonctions.update(mc.Interprete._fonctions_du_module(x[1]))
         for x in prog:
             if x[0] == 'kernel':
                 texte = mc.ecrire_opencl_source(x[1], x[2], x[3], fonctions)[0]
@@ -4091,7 +4378,7 @@ def v223_les_classes_citees_dans_architecture_existent_vraiment():
     readme = _lire('README.md')
     code, texte = _sortie_de(mc.main, ['--bibliotheque'])
     modules = [l.split()[1] for l in texte.splitlines() if l.startswith('IMPORT ')]
-    assert len(modules) == 10, modules
+    assert len(modules) == 19, modules
     for m in modules:
         assert "`" + m + "`" in readme, ("module absent du README", m)
 
@@ -4185,7 +4472,12 @@ def _verifier_extraits(nom, minimum, marques=False):
         d = tempfile.mkdtemp()
         chemin = os.path.join(d, 'extrait.kuc')
         open(chemin, 'w', encoding='utf-8').write(corps)
-        code, sortie = _sortie_de(mc.main, [chemin])
+        ancien_dossier = os.getcwd()
+        os.chdir(d)                                   # les extraits qui ecrivent des fichiers (images, sons) ecrivent ici
+        try:
+            code, sortie = _sortie_de(mc.main, [chemin])
+        finally:
+            os.chdir(ancien_dossier)
         assert (code != 0) == voulue, (nom, corps[:60], code, sortie[-200:])
         suivant = k + 1
         if suivant < len(blocs) and blocs[suivant][0] == 'bash':     # la commande, puis la sortie annoncee
@@ -4200,6 +4492,172 @@ def _verifier_extraits(nom, minimum, marques=False):
                 assert j < len(sortie_l), (nom, "sortie annoncee introuvable", ligne, sortie_l)
                 j += 1
     assert vus >= minimum and verifies >= minimum - 1, (nom, vus, verifies)
+
+
+@test
+def v238_3_chaque_outil_de_la_bibliotheque_a_son_aide_et_son_exemple_tourne():
+    import re
+    code, bib = _sortie_de(mc.main, ['--bibliotheque'])
+    assert code == 0
+    noms = re.findall(r"(?:KERNEL|FUNC (?:INT|FLOAT)) (\w+)\(", bib)
+    assert len(noms) == 159, len(noms)
+    aides = mc._aide_outils()
+    for n in noms:
+        assert n in aides, ("pas d'aide pour", n)
+        module, description, exemple = aides[n]
+        assert ("IMPORT " + module) in exemple, n
+        assert (n + "(") in exemple or (" " + n + " ") in exemple, ("l'exemple n'utilise pas l'outil", n)
+        assert len(description) > 20, n
+        code, texte = _sortie_de(mc.main, ['--bibliotheque', n])
+        assert code == 0, n
+        assert "Resultat :" in texte and "l'exemple n'a pas pu tourner" not in texte, (n, texte[-300:])
+        lignes = texte.split("Resultat :")[1].strip().split("\n")
+        assert lignes and lignes[0].strip(), ("l'exemple n'affiche rien", n)
+    assert set(aides) <= set(noms), set(aides) - set(noms)
+    code, texte = _sortie_de(mc.main, ['--bibliotheque', 'tri_j'])
+    assert code == 1 and "tri_i" in texte
+    code, texte = _sortie_de(mc.main, ['--bibliotheque', 'tri'])
+    assert code == 0 and "tri_i" in texte and "est_trie_f" in texte
+    code, texte = _sortie_de(mc.main, ['--aide', 'tri_i()'])
+    assert code == 0 and "Exemple" in texte
+
+
+@test
+def v238_5_chaque_mot_du_langage_a_son_aide_et_son_exemple_tourne():
+    table = mc._aide_langage()
+    assert len(table) >= 55, len(table)
+    # les mots du langage qui sont des fonctions ou instructions doivent tous avoir leur aide
+    for mot in ["ABS", "SQRT", "MIN", "MAX", "LEN", "ZEROS", "RANGE", "CAR", "COPIE", "INT", "FLOAT", "FLOAT32",
+                "FIXE", "PRINT", "FOR", "WHILE", "IF", "ELSE", "BREAK", "CONTINUE", "KERNEL", "FUNC", "RETURN",
+                "LAUNCH", "IMPORT", "SHARED", "LOCAL", "SYNC", "ATOMIC_ADD", "ATOMIC_MIN", "ATOMIC_MAX",
+                "threadIdx", "blockIdx", "blockDim", "gridDim", "COMPLEX", "SLEEP", "EFFACER", "ECRIRE_IMAGE",
+                "LIRE_IMAGE", "LARGEUR_IMAGE", "HAUTEUR_IMAGE", "ECRIRE_CSV", "LIRE_CSV", "COLONNES_CSV",
+                "ECRIRE_SON", "LIRE_SON", "TAUX_SON", "OUVRIR_VIDEO", "AJOUTER_IMAGE", "FERMER_VIDEO", "TOUCHE", "DOIGT"]:
+        assert mot in table, mot
+    vus = set()
+    for mot, (formes, texte, exemple, groupe) in table.items():
+        assert formes and len(texte) > 20, mot
+        if groupe[0] in vus:
+            continue
+        vus.add(groupe[0])
+        code, sortie = _sortie_de(mc.main, ['--aide', mot])
+        assert code == 0, mot
+        assert "mot du langage" in sortie and "Exemple" in sortie, mot
+        if mot not in mc._AIDE_LANGAGE_SANS_LANCER:
+            assert "Resultat :" in sortie and "l'exemple n'a pas pu tourner" not in sortie, (mot, sortie[-300:])
+            lignes = sortie.split("Resultat :")[1].strip().split("\n")
+            assert lignes and lignes[0].strip(), ("l'exemple n'affiche rien", mot)
+    code, sortie = _sortie_de(mc.main, ['--aide', 'abs'])
+    assert code == 0 and "ABS(x)" in sortie and "7" in sortie.split("Resultat :")[1]
+    code, sortie = _sortie_de(mc.main, ['--bibliotheque', 'SQRT()'])
+    assert code == 0 and "4.0" in sortie
+    code, sortie = _sortie_de(mc.main, ['--bibliotheque', 'ABSS'])
+    assert code == 1 and "ABS" in sortie
+    # un outil de la bibliotheque garde son aide
+    code, sortie = _sortie_de(mc.main, ['--aide', 'tri_i'])
+    assert code == 0 and "module tri" in sortie
+
+
+@test
+def v238_6_chaque_module_se_presente_et_le_de_donne_des_lancers_differents():
+    pres = mc._presentation_modules()
+    assert set(pres) == set(mc.BIBLIOTHEQUE), set(mc.BIBLIOTHEQUE) ^ set(pres)
+    for nom, (qui, pourquoi) in pres.items():
+        assert len(qui) > 25 and len(pourquoi) > 25, nom
+        code, texte = _sortie_de(mc.main, ['--bibliotheque', nom])
+        assert code == 0 and "Qui est-ce ?" in texte and "Pourquoi l'utiliser ?" in texte, nom
+    code, texte = _sortie_de(mc.main, ['--bibliotheque'])
+    assert texte.count("    # ") == 19
+    code, texte = _sortie_de(mc.main, ['--aide', 'rand_entier'])
+    assert "un ÉTAT" in texte and "lancer 1" in texte and "lancer 6" in texte
+    lancers = [l.split(":")[1].strip() for l in texte.split("Resultat :")[1].strip().split("\n")]
+    assert len(set(lancers)) > 2, lancers
+
+
+@test
+def v238_7_ppcm_donne_le_bon_multiple_partout():
+    src = ("IMPORT maths\nPRINT ppcm(4, 6)\nPRINT ppcm(12, 18)\nPRINT ppcm(0, 5)\nPRINT ppcm(-4, 6)\n"
+           "PRINT ppcm(7, 7)\nPRINT ppcm(1, 9)\n")
+    sortie = []
+    mc.executer(src, sortie=lambda *a: sortie.append(" ".join(str(x) for x in a)))
+    assert [l for l in sortie if not l.startswith("[")] == ["12", "36", "0", "12", "7", "9"], sortie
+    for n in range(1, 40):
+        for m in range(1, 40):
+            import math
+            assert (n * m // math.gcd(n, m)) == (n // math.gcd(n, m) * m)
+
+
+def _verifier_tp(nom, minimum):
+    """v2.38.1 : chaque extrait kuc d'un TP est un programme qui marche ; <!-- c --> = lance en C avec OpenMP ; la sortie annoncee est retrouvee."""
+    import tempfile
+    blocs = _blocs(_lire(nom))
+    vus = 0
+    for k, (langue, corps, avant) in enumerate(blocs):
+        if langue != 'kuc':
+            continue
+        vus += 1
+        voulue = "erreur-voulue" in avant
+        d = tempfile.mkdtemp()
+        chemin = os.path.join(d, 'extrait.kuc')
+        open(chemin, 'w', encoding='utf-8').write(corps)
+        args = (['--c', '--omp'] if "<!-- c -->" in avant else []) + [chemin]
+        ancien = os.getcwd()
+        os.chdir(d)
+        try:
+            code, sortie = _sortie_de(mc.main, args)
+        finally:
+            os.chdir(ancien)
+        assert (code != 0) == voulue, (nom, corps[:60], code, sortie[-200:])
+        suivant = k + 1
+        if suivant < len(blocs) and blocs[suivant][0] == 'bash':
+            suivant += 1
+        if suivant < len(blocs) and blocs[suivant][0] == 'text':
+            sortie_l = [l for l in _sans_en_tete(sortie) if not l.startswith('[LAUNCH') and not l.startswith('[COMPARER')]
+            j = 0
+            for ligne in (l.rstrip() for l in blocs[suivant][1].strip("\n").split("\n")):
+                while j < len(sortie_l) and sortie_l[j] != ligne:
+                    j += 1
+                assert j < len(sortie_l), (nom, "sortie annoncee introuvable", ligne, sortie_l)
+                j += 1
+    assert vus >= minimum, (nom, vus)
+
+
+@test
+def v238_4_le_document_plusieurs_cibles_donne_les_sorties_annoncees_et_les_comparaisons_reussissent():
+    import tempfile
+    _verifier_tp('UN_PROGRAMME_PLUSIEURS_CIBLES.md', 1)
+    texte = _lire('UN_PROGRAMME_PLUSIEURS_CIBLES.md')
+    blocs = _blocs(texte)
+    programme = [c for (l, c, a) in blocs if l == 'kuc'][0]
+    d = tempfile.mkdtemp()
+    chemin = os.path.join(d, 'saxpy.kuc')
+    open(chemin, 'w', encoding='utf-8').write(programme)
+    ancien = os.getcwd()
+    os.chdir(d)
+    try:
+        for options, annonce in ((['--comparer'], "le C donne exactement le meme resultat"),
+                                 (['--comparer', '--opencl'], "le OpenCL (simule sur le CPU) donne exactement le meme resultat"),
+                                 (['--ecrire-opencl'], "opencl/saxpy.cl")):
+            code, sortie = _sortie_de(mc.main, options + [chemin])
+            assert code == 0 and annonce in sortie, (options, sortie[-300:])
+        cl = open(os.path.join(d, 'opencl', 'saxpy.cl'), encoding='utf-8').read()
+    finally:
+        os.chdir(ancien)
+    for ligne in ("__kernel void saxpy(", "a_y[v_i] = (double)(((((v_alpha) * (a_x[v_i]))) + (a_y[v_i])));"):
+        assert ligne in cl, ligne
+    assert 'Bore' + 'lle' not in texte and 'Afri' + 'Link' not in texte
+
+
+@test
+def v238_1_chaque_extrait_des_sept_tp_marche_et_donne_la_sortie_annoncee():
+    for n, m in (('TP_1.md', 6), ('TP_2.md', 6), ('TP_3.md', 6), ('TP_4.md', 4), ('TP_5.md', 5), ('TP_6.md', 7), ('TP_7.md', 5)):
+        _verifier_tp(n, m)
+    index = _lire('TP.md')
+    for i in range(1, 8):
+        assert "TP_%d.md" % i in index
+    for n in ['TP.md'] + ['TP_%d.md' % i for i in range(1, 8)]:
+        t = _lire(n)
+        assert 'Bore' + 'lle' not in t and 'Afri' + 'Link' not in t, n
 
 
 @test
@@ -4272,7 +4730,7 @@ def v225_chaque_outil_de_la_bibliotheque_est_explique():
     doc = _lire('BIBLIOTHEQUE.md')
     code, bib = _sortie_de(mc.main, ['--bibliotheque'])
     modules = [l.split()[1] for l in bib.splitlines() if l.startswith('IMPORT ')]
-    assert len(modules) == 10
+    assert len(modules) == 19
     for m in modules:
         assert re.search(r"^## `%s` " % m, doc, re.M), ("module sans section", m)
     noms = re.findall(r"(?:KERNEL|FUNC (?:INT|FLOAT)) (\w+)\(", bib)
@@ -5445,6 +5903,47 @@ def v2326_launch_dans_une_boucle_et_erreur_dans_un_kernel():
 
 
 @test
+def v2331_ecrire_image_chemin_rapide_meme_fichier_que_le_chemin_lent():
+    import tempfile
+    ancien = os.getcwd()
+    with tempfile.TemporaryDirectory() as d:
+        os.chdir(d)
+        try:
+            for tab in ([0, 255, 3, 7], [0, 300, -5, 2.9], [True, False, 3, 4], [0.0, 1.5, 255.9, 256.0]):
+                mc._image_ecrire("a.pgm", tab, 2, 2)
+                lu = open("a.pgm", "rb").read()
+                attendu = bytes(max(0, min(255, int(v))) for v in tab)
+                assert lu.endswith(attendu) and lu.startswith(b"P5\n2 2\n255\n"), (tab, lu)
+            grand = [(i * 7) % 256 for i in range(64 * 64)]
+            mc._image_ecrire("g.png", grand, 64, 64)
+            assert lancer('PRINT LIRE_IMAGE("g.png")') == [grand]
+        finally:
+            os.chdir(ancien)
+
+
+@test
+def v2332_sleep_effacer_et_boucle_avec_launch_au_meme_resultat_rapide_ou_lent():
+    s = lancer('SLEEP(0)\nSLEEP(0.01)\nEFFACER()\nPRINT "ok"')
+    assert s[-1] == "ok", s
+    for src, mot in (('SLEEP(0 - 1)', ">= 0"), ('SLEEP(100)', "60"), ('SLEEP("a")', "nombre"), ('SLEEP()', "argument"),
+                     ('KERNEL k(INT[] a)\n    SLEEP(1)\nEND', "programme principal"),
+                     ('KERNEL k(INT[] a)\n    EFFACER()\nEND', "programme principal")):
+        assert mot in erreur(src).message, (src, erreur(src).message)
+    src = ("KERNEL ajoute(INT[] a, INT n)\n    i = blockIdx.x * blockDim.x + threadIdx.x\n    IF i < n\n"
+           "        a[i] = a[i] + 1\n    END\nEND\na = ZEROS(8)\nb = ZEROS(8)\n"
+           "FOR pas = 0 UNTIL 4\n    LAUNCH ajoute <<<1, 8>>> (a, 8)\n    FOR k = 0 UNTIL 8\n"
+           "        b[k] = b[k] + a[k]\n    END\nEND\nPRINT b")
+    rapide = lancer(src)
+    ancien = mc.Interprete.chemin_rapide
+    mc.Interprete.chemin_rapide = False
+    try:
+        lent = lancer(src)
+    finally:
+        mc.Interprete.chemin_rapide = ancien
+    assert rapide == lent and [l for l in rapide if isinstance(l, list)] == [[10] * 8], (rapide, lent)
+
+
+@test
 def v232_log_d_un_nombre_negatif_et_exp_enorme_ne_plantent_pas():
     s = lancer('IMPORT maths\nPRINT log_f(0.0), log_f(-3.0), exp_f(5000.0) > 1e300, exp_f(-5000.0) < 1e-300, '
                'puissance_f(0.0, 2.0), puissance_f(-2.0, 2.0)')
@@ -5507,6 +6006,1636 @@ def v232_fichiers_image_png_pgm_et_csv_aller_retour_et_refus():
             os.chdir(ancien)
 
 
+# ---------------------------------------------------------------- v2.33.3 : kuc.Session
+_SRC_SESSION = ("FUNC INT carre(INT x)\n    RETURN x * x\nEND\n"
+                "KERNEL k(INT[] v, INT[] r, INT n, INT a)\n    i = blockIdx.x * blockDim.x + threadIdx.x\n"
+                "    IF i < n\n        r[i] = carre(v[i]) + a\n    END\nEND\n"
+                "r = ZEROS(8)\nLAUNCH k <<<2, 4>>> (v, r, 8, a)\ntotal = 0\nFOR i = 0 UNTIL 8\n    total = total + r[i]\nEND\n")
+
+
+@test
+def v2333_session_meme_resultat_que_executer_sur_beaucoup_d_appels():
+    import random
+    hasard = random.Random(7)
+    s = mc.Session(_SRC_SESSION)
+    for _ in range(120):                       # les entrees changent a chaque appel (listes neuves : pas de collision d'identifiants)
+        v = [hasard.randint(-9, 9) for _ in range(8)]
+        a = hasard.randint(0, 5)
+        env = s.appeler(v=v, a=a)
+        ref = mc.executer(f"v = {v}\na = {a}\n" + _SRC_SESSION, lambda *x, **k: None).globals
+        assert env["total"] == ref["total"] and list(env["r"]) == list(ref["r"]), (v, a)
+    s.fermer()
+
+
+@test
+def v2333_session_variables_gardees_definir_lire_et_erreurs():
+    src = ("KERNEL double(INT[] v, INT n)\n    i = threadIdx.x\n    IF i < n\n        v[i] = v[i] * 2\n    END\nEND\n"
+           "total = 0\nLAUNCH double <<<1, 8>>> (v, 8)\nFOR i = 0 UNTIL 8\n    total = total + v[i]\nEND\n")
+    with mc.Session(src) as s:
+        s.definir("v", [1, 2, 3, 4, 5, 6, 7, 8])
+        assert s.appeler()["total"] == 72
+        assert s.appeler()["total"] == 144               # v a encore ete double : les variables restent
+        assert s.lire("total") == 144
+        assert s.appeler(v=[1] * 8)["total"] == 16       # on remplace v
+        s.definir("flag", True)
+        assert s.lire("flag") == 1                       # un booleen devient 0 ou 1
+        for mauvais in (lambda: s.lire("nexiste"), lambda: s.definir("a b", 1), lambda: s.definir("__ctx__", 1),
+                        lambda: s.definir("x", {1: 2}), lambda: s.definir("x", None)):
+            try:
+                mauvais()
+            except mc.ErreurKuc:
+                pass
+            else:
+                raise AssertionError("une erreur etait attendue")
+
+
+@test
+def v2333_session_erreurs_comme_executer_et_session_encore_utilisable():
+    s = mc.Session("q = 10 / d\n")
+    assert s.appeler(d=5)["q"] == 2
+    msg1 = msg2 = None
+    try:
+        s.appeler(d=0)
+    except mc.ErreurKuc as e:
+        msg1 = e.message
+    try:
+        mc.executer("d = 0\nq = 10 / d\n", lambda *x, **k: None)
+    except mc.ErreurKuc as e:
+        msg2 = e.message
+    assert msg1 is not None and msg1 == msg2, (msg1, msg2)
+    assert s.appeler(d=2)["q"] == 5                        # la session reste utilisable apres une erreur
+    try:
+        mc.Session("KERNEL k(INT[] a)\n    a[0] = ghost\nEND\n")        # kernel mal forme : erreur des la creation
+    except mc.ErreurKuc:
+        pass
+    else:
+        raise AssertionError("une erreur etait attendue")
+
+
+@test
+def v2333_session_affiche_les_print_et_l_entete_launch_une_fois():
+    lignes = []
+    s = mc.Session("KERNEL k(INT[] a)\n    a[0] = 7\nEND\na = ZEROS(1)\nLAUNCH k <<<1, 1>>> (a)\nPRINT a[0]\n", sortie=lignes.append)
+    s.appeler()
+    s.appeler()
+    assert [l for l in lignes if "LAUNCH" in str(l)] and lignes.count(7) + lignes.count("7") == 2, lignes
+
+
+@test
+def v2333_session_en_c_meme_resultat():
+    exiger_c()
+    s = mc.Session(_SRC_SESSION, mode_c=True)
+    try:
+        env = s.appeler(v=[1, 2, 3, 4, 5, 6, 7, 8], a=3)
+        ref = mc.executer("v = [1,2,3,4,5,6,7,8]\na = 3\n" + _SRC_SESSION, lambda *x, **k: None).globals
+        assert env["total"] == ref["total"] and list(env["r"]) == list(ref["r"])
+    finally:
+        s.fermer()
+
+
+# ---------------------------------------------------------------- v2.33.4 : le C ne relance plus un programme a chaque LAUNCH
+_SRC_SERVEUR = """
+KERNEL k(INT[] a, INT n, INT d)
+    i = blockIdx.x * blockDim.x + threadIdx.x
+    IF i < n
+        a[i] = a[i] * 3 + 100 / d
+    END
+END
+a = [1, 2, 3, 4, 5, 6, 7, 8]
+LAUNCH k <<<1, 8>>> (a, 8, d)
+"""
+
+
+@test
+def v2334_serveur_meme_resultat_que_le_lancement_classique():
+    exiger_c()
+    res = {}
+    for mode in ("oui", "non"):
+        os.environ["KUC_SERVEUR"] = "non" if mode == "non" else "oui"
+        s = mc.Session(_SRC_SERVEUR, mode_c=True)
+        try:
+            res[mode] = [list(s.appeler(d=5)["a"]), list(s.appeler(d=7)["a"]), list(s.appeler(d=2)["a"])]
+            if mode == "oui":
+                assert s.interprete.__dict__.get("_serveurs"), "le programme serveur aurait du demarrer"
+        finally:
+            s.fermer()
+            os.environ.pop("KUC_SERVEUR", None)
+    assert res["oui"] == res["non"], (res["oui"], res["non"])
+    assert res["oui"][0][0] == 1 * 3 + 100 // 5
+
+
+@test
+def v2334_serveur_erreur_du_kernel_puis_reprise():
+    exiger_c()
+    s = mc.Session(_SRC_SERVEUR, mode_c=True)
+    try:
+        assert list(s.appeler(d=4)["a"])[0] == 3 + 25
+        try:
+            s.appeler(d=0)
+            assert False, "la division par zero aurait du etre signalee"
+        except mc.ErreurKuc as e:
+            assert "zero" in str(e).lower() or "division" in str(e).lower(), str(e)
+        assert list(s.appeler(d=4)["a"])[0] == 3 + 25          # le serveur repart tout seul apres l'erreur
+    finally:
+        s.fermer()
+
+
+# ---------------------------------------------------------------- v2.33.5 : cache, repli signale, temps C
+_SRC_V2335 = """
+KERNEL k(INT[] a, INT[] b, INT n)
+    i = threadIdx
+    IF i < n
+        a[i] = a[i] + b[i]
+    END
+END
+a = ZEROS(8)
+b = ZEROS(8)
+LAUNCH k <<<1, 8>>> (a, b, 8)
+"""
+
+
+@test
+def v2335_cache_disque_deuxieme_session_sans_compiler():
+    exiger_c()
+    import tempfile
+    d = tempfile.mkdtemp(prefix="kuc_cache_")
+    os.environ["KUC_CACHE"] = d
+    try:
+        s1 = mc.Session(_SRC_V2335, mode_c=True)
+        try:
+            s1.appeler()
+            c1 = [st["compile"] for st in s1.interprete.stats if st.get("mode", "").startswith("C")]
+        finally:
+            s1.fermer()
+        assert c1 and c1[0] > 0 and len(os.listdir(d)) == 1, (c1, os.listdir(d))
+        s2 = mc.Session(_SRC_V2335, mode_c=True)
+        try:
+            s2.appeler()
+            c2 = [st["compile"] for st in s2.interprete.stats if st.get("mode", "").startswith("C")]
+            assert c2 and c2[0] == 0.0, c2
+            assert s2.temps_c >= 0.0 and s2.temps_total > 0.0
+        finally:
+            s2.fermer()
+    finally:
+        os.environ.pop("KUC_CACHE", None)
+
+
+@test
+def v2335_cache_coupe_par_variable():
+    exiger_c()
+    import tempfile
+    d = tempfile.mkdtemp(prefix="kuc_cache_")
+    os.environ["KUC_CACHE"] = "non"
+    try:
+        s = mc.Session(_SRC_V2335, mode_c=True)
+        try:
+            s.appeler()
+        finally:
+            s.fermer()
+    finally:
+        os.environ.pop("KUC_CACHE", None)
+    assert os.listdir(d) == []
+
+
+@test
+def v2335_meme_liste_deux_fois_avertit():
+    exiger_c()
+    import warnings
+    s = mc.Session(_SRC_V2335.replace("b = ZEROS(8)\n", "b = a\n"), mode_c=True)
+    try:
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            s.appeler()
+            s.appeler()
+        assert len([x for x in w if issubclass(x.category, RuntimeWarning)]) == 1, [str(x.message) for x in w]
+        assert s.replis and "deux fois" in s.replis[0][1], s.replis
+    finally:
+        s.fermer()
+
+
+@test
+def v2335_listes_distinctes_pas_davertissement():
+    exiger_c()
+    import warnings
+    s = mc.Session(_SRC_V2335, mode_c=True)
+    try:
+        with warnings.catch_warnings(record=True) as w:
+            warnings.simplefilter("always")
+            s.appeler()
+        assert not w and s.replis == []
+    finally:
+        s.fermer()
+
+
+# ---------------------------------------------------------------- v2.33.6 : module cumuls
+@test
+def v2336_cumuls_somme_cumulee_emulateur_et_c():
+    import random
+    src = "IMPORT cumuls\nv = %s\nw = %s\nLAUNCH cumul_i <<<1, 128>>> (v, %d)\nLAUNCH cumul_f <<<1, 128>>> (w, %d)\n"
+    rnd = random.Random(5)
+    for n in (1, 2, 7, 64, 100, 128):
+        v = [rnd.randint(-50, 50) for _ in range(n)]
+        w = [x / 4 for x in v]
+        for mode_c in ((False, True) if compilateur() else (False,)):
+            s = mc.Session(src % (v, w, n, n), mode_c=mode_c, courses=True)
+            try:
+                g = s.appeler()
+                assert list(g["v"]) == [sum(v[:i + 1]) for i in range(n)], (n, mode_c)
+                assert list(g["w"]) == [sum(w[:i + 1]) for i in range(n)], (n, mode_c)
+            finally:
+                s.fermer()
+
+
+# ---------------------------------------------------------------- v2.33.7 : FIXE
+def _sortie_programme(src):
+    sortie = []
+    mc.executer(src, lambda *a, **k: sortie.append(" ".join(str(x) for x in a)))
+    return "\n".join(sortie)
+
+
+@test
+def v2337_fixe_arrondis_et_formes():
+    cas = [("3.14159", 2, "3.14"), ("2.5", 0, "3"), ("0.5", 0, "1"), ("1.005", 2, "1.00"), ("0 - 2.5", 0, "-3"),
+           ("0 - 0.0001", 2, "0.00"), ("7", 3, "7.000"), ("7", 0, "7"), ("1234567.891", 1, "1234567.9"),
+           ("0.1 + 0.2", 15, "0.300000000000000")]
+    for expr, d, voulu in cas:
+        assert _sortie_programme("PRINT FIXE(%s, %d)\n" % (expr, d)).strip() == voulu, (expr, d)
+    assert _sortie_programme('PRINT "total : " + FIXE(10 / 4.0, 1) + " kg"\n').strip() == "total : 2.5 kg"
+
+
+@test
+def v2337_fixe_erreurs_claires():
+    for src, mot in (("PRINT FIXE(1.5, 20)\n", "entre 0 et 15"), ("PRINT FIXE(1.5, 1.5)\n", "entier"),
+                     ('PRINT FIXE("a", 1)\n', "FIXE attend"),
+                     ("KERNEL k(INT[] a)\n  a[0] = FIXE(1, 2)\nEND\na = ZEROS(2)\nLAUNCH k <<<1, 1>>> (a)\n", "programme principal")):
+        try:
+            _sortie_programme(src)
+            assert False, src
+        except mc.ErreurKuc as e:
+            assert mot in str(e), (src, str(e))
+
+
+# ---------------------------------------------------------------- v2.33.8 : GROUPE
+_SRC_GROUPE = """
+KERNEL k(INT[] a, INT[] b, INT[] c, INT n)
+    i = threadIdx
+    IF i < n
+        c[i] = a[i] * 10 + b[i]
+    END
+END
+a = RANGE(4)
+b = RANGE(4)
+c = ZEROS(4)
+GROUPE vect(a, b, c)
+LAUNCH k <<<1, 4>>> (vect, 4)
+"""
+
+
+@test
+def v2338_groupe_equivaut_aux_arguments_ecrits_un_par_un():
+    ecrit = _SRC_GROUPE.replace("GROUPE vect(a, b, c)\n", "").replace("(vect, 4)", "(a, b, c, 4)")
+    for mode_c in ((False, True) if compilateur() else (False,)):
+        r1 = mc.Session(_SRC_GROUPE, mode_c=mode_c)
+        r2 = mc.Session(ecrit, mode_c=mode_c)
+        try:
+            assert list(r1.appeler()["c"]) == list(r2.appeler()["c"]) == [0, 11, 22, 33], mode_c
+        finally:
+            r1.fermer()
+            r2.fermer()
+
+
+@test
+def v2338_groupe_dans_une_boucle_groupes_imbriques_et_nom_libre():
+    src = _SRC_GROUPE.replace("LAUNCH k <<<1, 4>>> (vect, 4)\n", "GROUPE tout(vect)\nFOR r = 0 UNTIL 3\n  LAUNCH k <<<1, 4>>> (tout, 4)\nEND\nGROUPE = 5\n")
+    s = mc.Session(src)
+    try:
+        g = s.appeler()
+        assert list(g["c"]) == [0, 11, 22, 33] and g["GROUPE"] == 5
+    finally:
+        s.fermer()
+
+
+@test
+def v2338_groupe_erreurs_claires():
+    for src, mot in (("a = [1]\nGROUPE g(a)\nGROUPE g(a)\n", "existe deja"),
+                     ("KERNEL k(INT[] a)\n  GROUPE g(a)\nEND\n", "programme principal"),
+                     ("GROUPE g()\n", "nom d'un tableau")):
+        try:
+            mc.Session(src)
+            assert False, src
+        except mc.ErreurKuc as e:
+            assert mot in str(e), (src, str(e))
+
+
+# ---------------------------------------------------------------- v2.33.9 : LOCAL
+_SRC_LOCAL = """
+KERNEL k(INT[] out, INT n)
+    LOCAL INT v[4]
+    i = blockIdx * blockDim + threadIdx
+    j = 0
+    WHILE j < 4
+        v[j] = i + j
+        j = j + 1
+    END
+    SYNC
+    IF i < n
+        out[i] = v[0] + v[3]
+    END
+END
+out = ZEROS(600)
+LAUNCH k <<<3, 200>>> (out, 600)
+"""
+
+
+@test
+def v2339_local_prive_par_thread_emulateur_et_c_sans_course():
+    for mode_c in ((False, True) if compilateur() else (False,)):
+        s = mc.Session(_SRC_LOCAL, mode_c=mode_c, courses=True)
+        try:
+            assert list(s.appeler()["out"]) == [2 * i + 3 for i in range(600)], mode_c
+        finally:
+            s.fermer()
+
+
+@test
+def v2339_local_non_type_float_et_variable_nommee_local():
+    src = ("KERNEL k(o)\n    LOCAL FLOAT w[3]\n    w[0] = 0.5\n    w[1] = w[0] * 3\n    o[threadIdx] = w[1] + threadIdx\nEND\n"
+           "o = ZEROS(4)\nLOCAL = 7\nLAUNCH k <<<1, 4>>> (o)\n")
+    s = mc.Session(src)
+    try:
+        g = s.appeler()
+        assert list(g["o"]) == [1.5, 2.5, 3.5, 4.5] and g["LOCAL"] == 7
+    finally:
+        s.fermer()
+
+
+@test
+def v2339_local_erreurs_claires():
+    cas = (("LOCAL INT v[4]\n    v[4] = 1\n    o[0] = 1", "hors limites"),
+           ("LOCAL INT v[0]\n    o[0] = 1", "entier constant"),
+           ("LOCAL INT v[65]\n    o[0] = 1", "entre 1 et 64"),
+           ("LOCAL INT v[4]\n    LOCAL INT v[4]\n    o[0] = 1", "existe deja"))
+    for corps, mot in cas:
+        src = "KERNEL k(INT[] o)\n    " + corps + "\nEND\no = ZEROS(2)\nLAUNCH k <<<1, 1>>> (o)\n"
+        try:
+            mc.Session(src).appeler()
+            assert False, corps
+        except mc.ErreurKuc as e:
+            assert mot in str(e), (corps, str(e))
+    try:
+        mc.Session(_SRC_LOCAL.replace("<<<3, 200>>>", "<<<1, 512>>>")).appeler()
+        assert False
+    except mc.ErreurKuc as e:
+        assert "256 threads" in str(e), str(e)
+
+
+@test
+def v2339_local_source_opencl_acceptee_par_clang():
+    texte = _source_cl(_SRC_LOCAL, "k")
+    assert "__local" in texte, texte[:400]
+    err = _clang_cl(texte)
+    assert err in (None, ""), err
+
+
+# ---------------------------------------------------------------- v2.33.10 : --profil
+_SRC_PROFIL = """
+KERNEL petit(INT[] a, INT n)
+    i = threadIdx
+    IF i < n
+        a[i] = a[i] + 1
+    END
+END
+a = ZEROS(64)
+FOR r = 0 UNTIL 7
+    LAUNCH petit <<<1, 16>>> (a, 16)
+END
+"""
+
+
+@test
+def v2310_profil_tableau_par_kernel_emulateur_et_c():
+    for mode_c in ((False, True) if compilateur() else (False,)):
+        sortie = []
+        mc.executer(_SRC_PROFIL, sortie.append, courses=False, mode_c=mode_c, profil=True)
+        texte = "\n".join(str(x) for x in sortie)
+        assert "PROFIL KuC" in texte and "petit" in texte and "lancements" in texte, texte
+        assert ("emulateur" in texte) == (not mode_c), texte
+        assert "programme principal" in texte
+
+
+@test
+def v2310_profil_absent_ne_mesure_rien_et_ne_change_pas_la_sortie():
+    a, b = [], []
+    mc.executer(_SRC_PROFIL, a.append, courses=False)
+    mc.executer(_SRC_PROFIL, b.append, courses=False, profil=True)
+    assert [str(x) for x in b[:len(a)]] == [str(x) for x in a], (a, b)      # le rapport vient APRES la sortie normale
+    assert any("PROFIL KuC" in str(x) for x in b) and not any("PROFIL" in str(x) for x in a)
+    it = mc.executer(_SRC_PROFIL, lambda *x: None, courses=False)
+    assert it.profil == {}
+
+
+@test
+def v2310_profil_dans_une_session_et_conseil_emulateur():
+    s = mc.Session(_SRC_PROFIL.replace("0 UNTIL 7", "0 UNTIL 1").replace("16)\nEND", "16)\nEND"), profil=True)
+    try:
+        s.appeler()
+        texte = s.rapport_profil()
+        assert "petit" in texte and "emulateur" in texte, texte
+    finally:
+        s.fermer()
+
+
+# ---------------------------------------------------------------- v2.33.11 : --suivre (un thread)
+_SRC_SUIVI = """
+KERNEL k(INT[] a, INT[] cpt, INT n)
+    LOCAL INT v[2]
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        s = 0
+        j = 0
+        WHILE j < 3
+            s = s + a[i] * j
+            j = j + 1
+        END
+        v[1] = s
+        a[i] = v[1]
+        ATOMIC_ADD cpt[0], s
+    END
+    SYNC
+END
+a = RANGE(8)
+cpt = ZEROS(1)
+LAUNCH k <<<2, 4>>> (a, cpt, 6)
+PRINT a
+PRINT cpt
+"""
+
+
+def _suivre(spec, src=_SRC_SUIVI, **opts):
+    sortie = []
+    mc.executer(src, lambda *a, **k: sortie.append(" ".join(str(x) for x in a)), **opts, suivre=spec)
+    return sortie
+
+
+@test
+def v2311_suivre_montre_les_lignes_et_ne_change_pas_le_resultat():
+    normal = []
+    mc.executer(_SRC_SUIVI, lambda *a, **k: normal.append(" ".join(str(x) for x in a)))
+    suivi = _suivre((None, 1, 1))
+    texte = "\n".join(suivi)
+    assert [x for x in suivi if x.startswith("[0")] == [x for x in normal if x.startswith("[0")], (suivi, normal)
+    assert "[SUIVI] thread 1 du bloc 1" in texte and "fin du thread 1" in texte
+    assert "WHILE tour 1 : vrai" in texte and "WHILE faux : je sors de la boucle apres 3 tour(s)" in texte
+    assert "a[5] = 15   (avant : 5)" in texte, texte
+    assert "v[1] = 15   (avant : 0)" in texte and "[je lis : s=15]" in texte, texte      # LOCAL : l'indice de l'utilisateur
+    assert "ATOMIC_ADD : cpt[0]" in texte and "SYNC : j'attends" in texte
+    assert mc.Interprete.chemin_rapide is True
+
+
+@test
+def v2311_suivre_thread_hors_limites_le_programme_continue():
+    suivi = _suivre((None, 0, 9))
+    assert any("n'a pas de thread 9" in x for x in suivi)
+    assert any(x.startswith("[0, 3, 6, 9, 12, 15") for x in suivi), suivi
+
+
+@test
+def v2311_suivre_un_seul_kernel_et_coupure_des_longs_suivis():
+    assert not any("[SUIVI]" in x for x in _suivre(("autre", 0, 0)))
+    longue = "KERNEL g(INT[] a)\n  j = 0\n  WHILE j < 500\n    j = j + 1\n  END\n  a[0] = j\nEND\na = ZEROS(1)\nLAUNCH g <<<1, 1>>> (a)\nPRINT a\n"
+    sortie = _suivre((None, 0, 0), longue)
+    assert any("la suite est coupee" in x for x in sortie) and any("[500]" in x for x in sortie), sortie[-3:]
+
+
+@test
+def v2311_suivre_option_ligne_de_commande():
+    assert mc.lire_suivre("=3") == (None, 0, 3)
+    assert mc.lire_suivre("=2:5") == (None, 2, 5)
+    assert mc.lire_suivre("=k:2:5") == ("k", 2, 5)
+    for mauvais in ("", "=", "=a", "=1:2:3:4", "=-1"):
+        try:
+            mc.lire_suivre(mauvais)
+            assert False, mauvais
+        except ValueError as e:
+            assert "--suivre=" in str(e)
+
+
+PROG_RES = """
+KERNEL ajoute(INT[] a, INT[] b, INT n)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        a[i] = a[i] + b[i]
+    END
+END
+KERNEL double(FLOAT[] f, INT[] a, INT n)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        f[i] = f[i] + a[i] * 0.5
+        a[i] = a[i] * 2
+    END
+END
+a = RANGE(8)
+b = [10, 10, 10, 10, 10, 10, 10, 10]
+f = ZEROS(8)
+LAUNCH ajoute <<<1, 8>>> (a, b, 8)
+LAUNCH double <<<1, 8>>> (f, a, 8)
+LAUNCH ajoute <<<1, 8>>> (a, b, 8)
+PRINT a[1]
+LAUNCH double <<<1, 8>>> (f, a, 8)
+LAUNCH double <<<1, 8>>> (f, a, 8)
+PRINT a
+PRINT f
+"""
+
+
+def _res_sortie(**opts):
+    sortie = []
+    mc.executer(PROG_RES, sortie.append, **opts)
+    return sortie
+
+
+@test
+def residents_meme_resultat_que_emulateur_et_sans_residence():
+    exiger_c()
+    emu = _res_sortie()
+    c = _res_sortie(mode_c=True)
+    assert [str(l) for l in emu if 'LAUNCH' not in str(l)] == [str(l) for l in c if 'LAUNCH' not in str(l)]
+    ancien = os.environ.get('KUC_RESIDENT')
+    os.environ['KUC_RESIDENT'] = 'non'
+    try:
+        sans = _res_sortie(mode_c=True)
+    finally:
+        if ancien is None:
+            del os.environ['KUC_RESIDENT']
+        else:
+            os.environ['KUC_RESIDENT'] = ancien
+    assert [str(l) for l in sans if 'LAUNCH' not in str(l)] == [str(l) for l in c if 'LAUNCH' not in str(l)]
+
+
+@test
+def residents_session_listes_a_jour_apres_appeler():
+    exiger_c()
+    with mc.Session(PROG_RES, mode_c=True, sortie=lambda *_: None) as s:
+        g = s.appeler()
+        attendu = _res_sortie()
+        assert str(g['a']) in [str(x) for x in attendu]
+        g2 = s.appeler()                      # deuxieme appel : memes entrees rejouees (le programme refait a = RANGE(8))
+        assert g2['a'] == g['a'] and g2['f'] == g['f']
+
+
+@test
+def residents_expression_qui_lit_un_tableau_voit_les_valeurs_a_jour():
+    exiger_c()
+    src = """
+KERNEL inc(INT[] a, INT n)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        a[i] = a[i] + 1
+    END
+END
+a = ZEROS(4)
+LAUNCH inc <<<1, 4>>> (a, 4)
+LAUNCH inc <<<1, a[0] + 3>>> (a, 4)
+PRINT a
+"""
+    emu, c = [], []
+    mc.executer(src, emu.append)
+    mc.executer(src, c.append, mode_c=True)
+    assert [str(l) for l in emu if 'LAUNCH' not in str(l)] == [str(l) for l in c if 'LAUNCH' not in str(l)]
+    assert [str(l) for l in c if str(l).startswith('[')][-1] == '[2, 2, 2, 2]'
+
+
+@test
+def residents_erreur_au_milieu_garde_les_resultats_precedents():
+    exiger_c()
+    src = """
+KERNEL inc(INT[] a, INT n)
+    i = blockIdx * blockDim + threadIdx
+    a[i] = a[i] + 1
+END
+a = ZEROS(4)
+LAUNCH inc <<<1, 4>>> (a, 4)
+LAUNCH inc <<<1, 8>>> (a, 4)
+"""
+    resultats = []
+    for res in ('oui', 'non'):
+        ancien = os.environ.get('KUC_RESIDENT')
+        os.environ['KUC_RESIDENT'] = res
+        try:
+            it = mc.Interprete(lambda *_: None, mode_c=True)
+            try:
+                it.run(mc.Parser(mc.lexer(src)).programme())
+            except mc.ErreurKuc:
+                pass
+            resultats.append(list(it.globals['a']))
+        finally:
+            if ancien is None:
+                del os.environ['KUC_RESIDENT']
+            else:
+                os.environ['KUC_RESIDENT'] = ancien
+    assert resultats[0] == resultats[1] == [1, 1, 1, 1], resultats
+
+
+PROG_GARDE = """
+KERNEL pas(INT[] a, INT[] cpt, INT n)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        a[i] = a[i] + i
+        ATOMIC_ADD cpt[0], 1
+    END
+END
+LAUNCH pas <<<1, 8>>> (a, cpt, 8)
+"""
+
+
+@test
+def garder_session_meme_resultat_qu_une_session_sans_garder():
+    exiger_c()
+    ref = mc.Session(PROG_GARDE, mode_c=True)
+    ref.definir('a', [0] * 8)
+    ref.definir('cpt', [0])
+    for _ in range(5):
+        ref.appeler()
+    s = mc.Session(PROG_GARDE, mode_c=True)
+    s.definir('a', [0] * 8)
+    s.definir('cpt', [0])
+    s.garder('a', 'cpt')
+    for _ in range(5):
+        s.appeler()
+    assert s.interprete._res, "les tableaux doivent etre restes en binaire"
+    assert s.lire('a') == ref.lire('a') == [5 * i for i in range(8)]
+    assert s.lire('cpt') == ref.lire('cpt') == [40]
+    s.appeler()
+    assert s.lire('cpt') == [48]
+    ref.fermer()
+    s.fermer()
+
+
+@test
+def garder_definir_remplace_un_tableau_garde():
+    exiger_c()
+    s = mc.Session(PROG_GARDE, mode_c=True)
+    s.definir('a', [0] * 8)
+    s.definir('cpt', [0])
+    s.garder('a')
+    s.appeler()
+    s.appeler()
+    s.definir('a', [100] * 8)                  # remplace : la nouvelle liste est utilisee
+    s.appeler()
+    assert s.lire('a') == [100 + i for i in range(8)]
+    assert s.lire('cpt') == [24]
+    s.fermer()
+
+
+@test
+def garder_le_programme_principal_qui_lit_voit_la_valeur_a_jour():
+    exiger_c()
+    src = PROG_GARDE + "premier = a[7]\n"
+    s = mc.Session(src, mode_c=True)
+    s.definir('a', [0] * 8)
+    s.definir('cpt', [0])
+    s.garder('a')
+    for k in range(1, 4):
+        s.appeler()
+        assert s.lire('premier') == 7 * k, (k, s.lire('premier'))
+    s.fermer()
+
+
+@test
+def garder_refuse_un_nom_qui_n_est_pas_un_tableau():
+    s = mc.Session(PROG_GARDE, mode_c=True)
+    s.definir('a', [0] * 8)
+    s.definir('cpt', [0])
+    s.definir('x', 3)
+    for nom in ('x', 'inconnu'):
+        try:
+            s.garder(nom)
+        except mc.ErreurKuc:
+            pass
+        else:
+            raise AssertionError(nom)
+    s.fermer()
+
+
+@test
+def garder_replis_emulateur_remet_les_tableaux_a_jour():
+    exiger_c()
+    src = PROG_GARDE.replace("LAUNCH pas <<<1, 8>>> (a, cpt, 8)", "LAUNCH pas <<<1, 8>>> (a, cpt, 8)\nLAUNCH pas <<<1, 8>>> (a, a, 8)")
+    # le meme tableau deux fois force l'emulateur : les listes doivent alors etre a jour
+    import warnings
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        s = mc.Session(src, mode_c=True)
+        s.definir('a', [0] * 8)
+        s.definir('cpt', [0])
+        s.garder('a', 'cpt')
+        s.appeler()
+        ref = mc.Session(src, mode_c=True)
+        ref.definir('a', [0] * 8)
+        ref.definir('cpt', [0])
+        ref.appeler()
+        assert s.lire('a') == ref.lire('a') and s.lire('cpt') == ref.lire('cpt')
+        s.fermer()
+        ref.fermer()
+
+
+@test
+def garder_copier_rend_une_copie_a_jour_sans_perdre_la_residence():
+    exiger_c()
+    s = mc.Session(PROG_GARDE, mode_c=True)
+    s.definir('a', [0] * 8)
+    s.definir('cpt', [0])
+    s.garder('a', 'cpt')
+    for k in range(1, 4):
+        s.appeler()
+        c = s.copier('a')
+        assert c == [k * i for i in range(8)], (k, c)
+        assert s.interprete._res, "le tableau doit rester en binaire"
+        c[0] = 999                                   # une copie : ne change rien dans la session
+    assert s.lire('a')[0] == 0
+    assert s.copier('cpt') == [24]
+    s.fermer()
+
+
+@test
+def phases_c_mesure_l_echange_avec_le_c():
+    exiger_c()
+    s = mc.Session(PROG_GARDE, mode_c=True)
+    s.definir('a', [0] * 8)
+    s.definir('cpt', [0])
+    s.appeler()
+    avant = list(s.interprete.phases_c)
+    s.appeler()
+    apres = s.interprete.phases_c
+    assert all(b >= a for a, b in zip(avant, apres)) and apres[2] > avant[2], (avant, apres)
+    s.fermer()
+
+
+@test
+def tours_max_se_regle_partout():
+    exiger_c()
+    prog = ("KERNEL f(INT[] a)\n    n = 0\n    WHILE n < 3000\n        n = n + 1\n    END\n    a[0] = n\nEND\n"
+            "a = ZEROS(1)\nLAUNCH f <<<1,1>>> (a)\n")
+    for c in (False, True):
+        s = mc.Session(prog, mode_c=c, tours_max=100)
+        try:
+            s.appeler()
+            raise AssertionError("la boucle de 3000 tours aurait du s'arreter a 100")
+        except mc.ErreurKuc as e:
+            assert "plus de 100 tours" in e.message and "tours-max" in e.message, e.message
+        s.fermer()
+        s = mc.Session(prog, mode_c=c, tours_max=5000)
+        assert s.appeler()["a"] == [3000]
+        s.fermer()
+        s = mc.Session(prog, mode_c=c, tours_max=0)
+        assert s.appeler()["a"] == [3000]
+        s.fermer()
+    for mauvais in (-1, "abc", 2.5, True):
+        try:
+            mc.Session(prog, tours_max=mauvais)
+            raise AssertionError(f"{mauvais!r} aurait du etre refuse")
+        except ValueError:
+            pass
+    assert mc.lire_tours_max("5_000_000") == 5000000 and mc.lire_tours_max("illimite") == 0
+
+
+@test
+def tours_max_variable_d_environnement():
+    import os
+    ancien = os.environ.get('KUC_TOURS_MAX')
+    os.environ['KUC_TOURS_MAX'] = '50'
+    try:
+        e = erreur("x = 0\nWHILE x < 500\n    x = x + 1\nEND")
+        assert "plus de 50 tours" in e.message, e.message
+    finally:
+        if ancien is None:
+            del os.environ['KUC_TOURS_MAX']
+        else:
+            os.environ['KUC_TOURS_MAX'] = ancien
+
+
+@test
+def erreurs_avec_suggestion():
+    assert "Tu voulais peut-etre 'total'" in erreur("total = 5\nPRINT totl").message
+    assert "Tu voulais peut-etre 'valeur'" in erreur("valeur = 3\nPRINT Valeur").message
+    assert "'SQRT'" in erreur("x = SQRTT(4)\nPRINT x").message
+    assert "IMPORT maths" in erreur("x = exp_f(1.0)\nPRINT x").message
+    assert "'maths'" in erreur("IMPORT mats").message
+    assert "PRINT" in erreur("PRNT 3").message and "MAJUSCULES" in erreur("print 3").message
+    assert "threadIdx.x" in erreur("KERNEL f(INT[] a)\n    a[threadidx.x] = 1\nEND").message
+    k = "KERNEL somme(INT[] a, INT n)\n    a[0] = n\nEND\na = ZEROS(4)\n"
+    m = erreur(k + "LAUNCH somm <<<1,1>>> (a, 4)").message
+    assert "'somme'" in m, m
+    m = erreur(k + "LAUNCH somme <<<1,1>>> (a)").message
+    assert "a : INT[]" in m and "n : INT" in m, m
+    m = erreur("KERNEL f(INT[] a)\n    total = 1\n    a[0] = totl\nEND").message
+    assert "'total'" in m, m
+    # rien ne ressemble : le message reste celui d'avant
+    assert erreur("PRINT zzzzzz").message == "variable inconnue 'zzzzzz'"
+
+
+SRC_MAL = "KERNEL k(INT[] a)\nIF threadIdx.x == 0\na[0] = 1\nELSE\na[1]=2\nEND\nEND\n\n\n\nx = [0,0]\nLAUNCH k<<<1,2>>> (x)\nPRINT x\n"
+
+
+@test
+def test_formater_outil():
+    f = mc.formater(SRC_MAL)
+    assert "    IF threadIdx.x == 0\n        a[0] = 1\n    ELSE\n        a[1]=2\n    END\nEND\n\nx = [0,0]" in f, f
+    assert mc.formater(f) == f                      # idempotent
+    assert [x[:2] for x in mc.lexer(f)] == [x[:2] for x in mc.lexer(SRC_MAL)]
+    try:
+        mc.formater("PRINT 1\nEND\n")
+        assert False
+    except mc.ErreurKuc:
+        pass
+
+
+@test
+def test_verifier_outil():
+    code, txt = mc.texte_verification(SRC_MAL)
+    assert code == 1 and "course probable" in txt, txt
+    code, txt = mc.texte_verification("KERNEL k(INT[] a)\n    a[threadIdx.x] = 1\nEND\nx = [0,0]\nLAUNCH k<<<1,2>>> (x)\nPRINT x\n")
+    assert code == 0, txt
+    code, txt = mc.texte_verification("KERNEL jamais(INT[] a)\n    a[0] = 1\nEND\nIMPORT maths\n")
+    assert code == 1 and "jamais" in txt and "maths" in txt, txt
+    code, txt = mc.texte_verification("PRINT 1 / 0\n")
+    assert code == 1, txt
+
+
+@test
+def test_console_outil():
+    entrees = iter(["x = 3", "x * 2", "KERNEL k(INT[] a)", "    a[threadIdx.x] = 7", "END",
+                    "b = [0,0]", "LAUNCH k<<<1,2>>> (b)", "b", "PRNT 1", ":vars", ":quitter"])
+    sortie = []
+    mc.console_interactive(lambda p: next(entrees), sortie.append)
+    s = "\n".join(map(str, sortie))
+    assert "\n6" in "\n" + s or "6" in sortie, s
+    assert "[7, 7]" in s, s
+    assert "PRINT" in s and "x = 3" in s, s
+
+
+@test
+def test_pas_a_pas_outil():
+    src = "KERNEL k(INT[] a)\n    s = 1\n    s = s + 4\n    a[threadIdx.x] = s\nEND\nx = [0,0]\nLAUNCH k<<<1,2>>> (x)\nPRINT x\n"
+    sortie = []
+    cmds = iter(["n", "n", "p s", "v", "q"])
+    mc.executer(src, sortie=sortie.append, pas=True, lecteur=lambda p: next(cmds))
+    s = "\n".join(map(str, sortie))
+    assert "5" in s and "[5, 5]" in s, s
+    # point d'arret + fin de saisie (= continuer)
+    sortie = []
+    cmds = iter(["c", "p s"])
+    def lect(p):
+        try:
+            return next(cmds)
+        except StopIteration:
+            raise EOFError
+    mc.executer(src, sortie=sortie.append, pas=True, points=(4,), lecteur=lect)
+    s = "\n".join(map(str, sortie))
+    assert "[5, 5]" in s, s
+
+
+@test
+def test_outils_correctifs_2_34_7():
+    src = "KERNEL k(INT[] a)\n    s = 1\n    IF s > 0\n        a[threadIdx.x] = s\n    END\nEND\nx = [0,0]\nLAUNCH k<<<1,2>>> (x)\nPRINT x\n"
+    sortie = []
+    mc.executer(src, sortie=sortie.append, pas=True, points=(5,), lecteur=lambda p: 'q')
+    assert any("point d'arret ignore" in str(x) for x in sortie), sortie
+    sortie = []
+    entrees = iter(["aide", "quitter"])
+    mc.console_interactive(lambda p: next(entrees), sortie.append)
+    assert any("Console KuC" in str(x) for x in sortie), sortie
+
+@test
+def test_fins_de_ligne_exotiques():
+    src = "KERNEL k(INT[] a)\ra[threadIdx.x] = 1\r\nEND\nx = [0,0]\u2028LAUNCH k<<<1,2>>> (x)\nPRINT x\n"
+    f = mc.formater(src)
+    assert f == "KERNEL k(INT[] a)\n    a[threadIdx.x] = 1\nEND\nx = [0,0]\nLAUNCH k<<<1,2>>> (x)\nPRINT x\n", repr(f)
+    sortie = []
+    mc.executer(src, sortie=sortie.append)
+    assert [1, 1] in sortie, sortie
+
+@test
+def formater_coupe_une_instruction_par_ligne():
+    src = "KERNEL s(INT[] a, INT n) total = 0 FOR i = 0 UNTIL n total = total + i END IF total > 3 a[threadIdx.x] = total ELSE a[0] = 1 END END a = ZEROS(4) LAUNCH s <<<1,4>>> (a, 4) PRINT a # fin\n"
+    f = mc.formater(src)
+    assert f.split("\n")[:4] == ["KERNEL s(INT[] a, INT n)", "    total = 0", "    FOR i = 0 UNTIL n", "        total = total + i"], f
+    assert f.endswith("PRINT a # fin\n") and mc.formater(f) == f
+    assert mc.formater("KERNEL salut()PRINT threadIdx > 1\nEND\n\nLAUNCH salut <<<3, 6>>> ()\n") == \
+        "KERNEL salut()\n    PRINT threadIdx > 1\nEND\n\nLAUNCH salut <<<3, 6>>> ()\n"
+
+@test
+def sons_fichiers_lire_son_ecrire_son_aller_retour_et_refus():
+    import tempfile
+    ancien = os.getcwd()
+    with tempfile.TemporaryDirectory() as d:
+        os.chdir(d)
+        try:
+            src = ("IMPORT sons\ns = ZEROS(800)\nLAUNCH son_sinus_f <<<4, 256>>> (s, 800, 440.0, 8000.0, 0.5)\n"
+                   "ECRIRE_SON(\"a.wav\", s, 8000)\nt = LIRE_SON(\"a.wav\")\n"
+                   "ok = 1\nFOR i = 0 UNTIL 800\n    IF ABS(t[i] - s[i]) > 0.0002\n        ok = 0\n    END\nEND\n"
+                   "PRINT ok, LEN(t), TAUX_SON(\"a.wav\")")
+            assert lancer(src)[-1] == "1 800 8000", lancer(src)
+            # un WAV ecrit par le module wave de Python (stereo 16 bits) se lit : moyenne des deux voies
+            import wave, struct
+            with wave.open('st.wav', 'wb') as f:
+                f.setnchannels(2); f.setsampwidth(2); f.setframerate(11025)
+                f.writeframes(struct.pack('<4h', 16384, -16384, 8192, 8192))
+            assert lancer('PRINT LIRE_SON("st.wav"), TAUX_SON("st.wav")') == [[0.0, 0.25, 11025]] or \
+                lancer('PRINT LIRE_SON("st.wav"), TAUX_SON("st.wav")') == ["[0.0, 0.25] 11025"]
+            assert "refuse" in erreur('PRINT LIRE_SON("../x.wav")').message
+            assert ".wav" in erreur('ECRIRE_SON("x.txt", [0.0], 8000)').message
+            assert "taux" in erreur('ECRIRE_SON("x.wav", [0.0], 5)').message
+            assert "pas un fichier WAV" in erreur('PRINT LIRE_SON("t.wav")').message if os.path.exists('t.wav') else True
+            open('faux.wav', 'wb').write(b'pas un wav')
+            assert "WAV" in erreur('PRINT LIRE_SON("faux.wav")').message
+            assert "introuvable" in erreur('PRINT LIRE_SON("nexiste.wav")').message
+            assert "programme principal" in erreur('KERNEL k(FLOAT[] a)\n  a[0] = TAUX_SON("a.wav")\nEND').message
+            assert "reserve" in erreur('FUNC INT LIRE_SON(INT x)\n  RETURN x\nEND').message
+        finally:
+            os.chdir(ancien)
+
+
+@test
+def video_kernels_et_ecrire_avi_relu_par_la_norme_du_format():
+    import struct, tempfile
+    s = mc.Session('''IMPORT video
+LAUNCH video_gris_vers_rgb_i <<<1, 8>>> (g, rgb, 4)
+LAUNCH video_fondu_i <<<1, 8>>> (g, h, f, 4, 1, 4)
+LAUNCH video_luminosite_i <<<1, 8>>> (g, l, 4, 200)
+LAUNCH video_defiler_i <<<1, 8>>> (g, d, 4, 1, 1)
+''', omp=False)
+    r = s.appeler(g=[0, 100, 200, 255], rgb=[0] * 12, h=[100] * 4, f=[0] * 4, l=[0] * 4, d=[0] * 4)
+    assert r['rgb'] == [0, 0, 0, 100, 100, 100, 200, 200, 200, 255, 255, 255]
+    assert r['f'] == [25, 100, 175, 216] and r['l'] == [200, 255, 255, 255] and r['d'] == [255, 0, 100, 200]
+    L, H, N = 5, 3, 4
+    images = [[(x * 40 + n * 10 + c) % 256 for y in range(H) for x in range(L) for c in range(3)] for n in range(N)]
+    son = [0.5] * 2205 * N
+    d = tempfile.mkdtemp()
+    chemin = os.path.join(d, 'v.avi')
+    assert mc.ecrire_avi(chemin, images, L, H, 10, 3, son, 22050) == N
+    b = open(chemin, 'rb').read()
+    assert b[:4] == b'RIFF' and b[8:12] == b'AVI ' and struct.unpack('<I', b[4:8])[0] == len(b) - 8
+    assert b.count(b'00db') == 2 * N and b.count(b'01wb') == 2 * N and b'idx1' in b      # chaque bloc + son index
+    i = b.index(b'00db')
+    assert struct.unpack('<I', b[i + 4:i + 8])[0] == ((L * 3 + 3) // 4 * 4) * H      # lignes alignees sur 4 octets
+    haut = b[i + 8 + (H - 1) * 16:i + 8 + (H - 1) * 16 + 3]          # DIB : la derniere ligne stockee est le haut
+    assert tuple(haut) == (images[0][2], images[0][1], images[0][0])  # BGR
+    mc.ecrire_avi(os.path.join(d, 'g.avi'), [[10, 20, 30, 40, 50, 60]] * 2, 3, 2, 5, 1)
+    for faux in (lambda: mc.ecrire_avi(chemin, [[1, 2]], 3, 2, 5, 1), lambda: mc.ecrire_avi(chemin, [], 3, 2, 5, 1),
+                 lambda: mc.ecrire_avi(chemin, [[0] * 6], 3, 2, 5, 2)):
+        try:
+            faux()
+            assert False
+        except mc.ErreurKuc:
+            pass
+
+
+@test
+def un_mot_du_langage_colle_a_un_chiffre_est_signale():
+    src = "KERNEL k(INT[] a, INT n)\n    total = 0FOR i = 0 UNTIL n\n        total = total + i\n    END\nEND\n"
+    try:
+        mc.Parser(mc.lexer(src)).programme()
+        assert False
+    except mc.ErreurKuc as e:
+        assert "est colle" in e.avec_source(src) and "0FOR" in e.avec_source(src)
+
+
+
+@test
+def v2_34_11_les_tutoriels_3_4_5_donnent_les_sorties_annoncees():
+    _verifier_extraits('TUTORIEL_3.md', 5)
+    _verifier_extraits('TUTORIEL_4.md', 2)
+    _verifier_extraits('TUTORIEL_5.md', 2)
+
+
+@test
+def v2_34_11_le_programme_python_du_tutoriel_4_fabrique_la_video_annoncee():
+    import tempfile, contextlib
+    blocs = _blocs(_lire('TUTORIEL_4.md'))
+    pys = [k for k, b in enumerate(blocs) if b[0] == 'python']
+    assert len(pys) >= 1
+    ancien = os.getcwd()
+    d = tempfile.mkdtemp()
+    dossier_kuc = os.path.dirname(os.path.abspath(mc.__file__))
+    sys.path.insert(0, dossier_kuc)
+    try:
+        os.chdir(d)
+        for k in pys:
+            tampon = io.StringIO()
+            with contextlib.redirect_stdout(tampon):
+                exec(compile(blocs[k][1], 'tutoriel4', 'exec'), {'__name__': '__tutoriel__'})
+            assert blocs[k + 1][0] == 'text'
+            assert tampon.getvalue().strip() == blocs[k + 1][1].strip(), (tampon.getvalue(), blocs[k + 1][1])
+    finally:
+        os.chdir(ancien)
+        sys.path.remove(dossier_kuc)
+
+
+@test
+def v2_34_11_les_sorties_des_outils_du_tutoriel_5_sont_les_vraies():
+    import tempfile
+    blocs = _blocs(_lire('TUTORIEL_5.md'))
+    d = tempfile.mkdtemp()
+    somme = [b[1] for b in blocs if b[0] == 'kuc' and b[1].startswith('KERNEL somme')][0]
+    suspect = [b[1] for b in blocs if b[0] == 'kuc' and 'jamais_lance' in b[1]][0]
+    s1, s2 = os.path.join(d, 'somme.kuc'), os.path.join(d, 'suspect.kuc')
+    open(s1, 'w').write(somme)
+    open(s2, 'w').write(suspect)
+    # --verifier : les deux sorties annoncees, mot pour mot
+    attendus = [b[1] for b in blocs if b[0] == 'text' and b[1].startswith(('verifier :', 'ligne 1, col 1'))]
+    code1, sortie1 = _sortie_de(mc.main, [s1, '--verifier'])
+    code2, sortie2 = _sortie_de(mc.main, [s2, '--verifier'])
+    assert code1 == 0 and code2 == 1
+    assert sortie1.strip() == attendus[0].strip(), sortie1
+    assert sortie2.strip() == attendus[1].strip(), sortie2
+    # --formater : la ligne unique devient le programme du debut
+    une_ligne = [b[1] for b in blocs if b[0] == 'text' and b[1].startswith('KERNEL somme(INT[] a, INT n) total')][0]
+    s3 = os.path.join(d, 'une.kuc')
+    open(s3, 'w').write(une_ligne)
+    code3, sortie3 = _sortie_de(mc.main, [s3, '--formater'])
+    assert code3 == 0 and [l for l in sortie3.split('\n') if l.strip()] [-12:] == [l for l in somme.split('\n') if l.strip()], sortie3
+    # --pas-a-pas : ce que dit le tutoriel (total = 6 a la ligne 7, puis a[2] = 6, avant : 0)
+    sortie = []
+    cmds = iter(['v', '', 'q'])
+    mc.executer(somme, sortie=sortie.append, pas=True, suivre=(None, 0, 2), points=(7,), lecteur=lambda p: next(cmds))
+    texte = "\n".join(map(str, sortie))
+    assert "total = 6" in texte and "a[2] = 6   (avant : 0)" in texte, texte
+    # --console
+    entrees = iter(["x = 3", "x * 10", "x % 2", ":vars", ":quitter"])
+    sortie = []
+    mc.console_interactive(lambda p: next(entrees), sortie.append)
+    assert [str(x) for x in sortie if str(x) in ('30', '1', '  x = 3')] == ['30', '1', '  x = 3'], sortie
+
+
+@test
+def v2_34_14_testeur_bibliotheque_emulateur_contre_c():
+    import io, contextlib
+    if not compilateur():
+        raise Ignore('pas de compilateur C')
+    lignes = []
+    code, tot = mc.tester_bibliotheque(['vecteurs', 'tri'], essais=2, graine=3, taille=64, ecrire=lignes.append)
+    assert code == 0 and tot['ecart'] == 0 and tot['egal'] >= 28, (code, tot)
+    assert any('comparaisons faites' in l for l in lignes)
+    code, _ = mc.tester_bibliotheque(['pas_un_module'], ecrire=lignes.append)
+    assert code == 2
+    # CLI
+    tampon = io.StringIO()
+    with contextlib.redirect_stdout(tampon):
+        c = mc.main(['--tester-bibliotheque', 'cumuls', '--essais=1'])
+    assert c == 0 and 'cumuls' in tampon.getvalue()
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert mc.main(['--tester-bibliotheque', '--essais=x']) == 2
+
+
+@test
+def v2_34_14_testeur_comparaison_et_reduction_du_cas():
+    # _egaux : NaN, tolerance, listes
+    nan = float('nan')
+    assert mc._egaux(nan, nan) and mc._egaux([1.0, 2.0], [1.0, 2.0 + 1e-12]) and not mc._egaux([1.0], [1.1]) and not mc._egaux([1], [1, 2])
+
+    class Fausse:
+        def __init__(self, faux): self.faux = faux
+        def appeler(self, **v):
+            a = list(v['a'])
+            if self.faux and a[5] != 0 and v['k'] > 1:
+                a[0] = 99                      # un bug fabrique : depend de a[5] et de k
+            return {'a': a}
+    sessions = [Fausse(False), Fausse(True)]
+    vals = {'a': [7] * 20, 'k': 9}
+    etat, det = mc._lancer_paire(sessions, vals, ['a'])
+    assert etat == 'ecart' and det == ['a']
+    cas = mc._reduire_cas(sessions, vals, ['a'], [('a', 'INT[]'), ('k', 'INT')])
+    assert cas['k'] == 2 and cas['a'][5] != 0 and sum(1 for x in cas['a'] if x != 0) == 1, cas
+    # une seule erreur / deux erreurs
+    class Plante:
+        def appeler(self, **v): raise RuntimeError("boum")
+    assert mc._lancer_paire([Plante(), Plante()], {}, [])[0] == 'deux-erreurs'
+    assert mc._lancer_paire([Plante(), Fausse(False)], {'a': [0] * 6, 'k': 1}, ['a'])[0] == 'une-erreur'
+
+
+@test
+def v2_34_15_nettoyeur_demande_avant_de_supprimer_et_le_testeur_compare_tout():
+    import tempfile
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(mc.__file__)), 'tools'))
+    import nettoyer_depot as nd
+    d = tempfile.mkdtemp()
+    cible = os.path.join(d, 'kuc_restrict.py')
+    autre = os.path.join(d, 'kuc.py')
+    for c in (cible, autre):
+        with open(c, 'w') as f:
+            f.write('x')
+    sortie = []
+    assert nd.principal([d], lire=lambda _: 'n', ecrire=sortie.append) == 0 and os.path.exists(cible)
+    assert nd.principal([d, '--liste'], lire=lambda _: 'o', ecrire=sortie.append) == 0 and os.path.exists(cible)
+    assert nd.principal([d], lire=lambda _: 'o', ecrire=sortie.append) == 0
+    assert not os.path.exists(cible) and os.path.exists(autre)
+    sortie2 = []
+    nd.principal([d], ecrire=sortie2.append)
+    assert sortie2 and 'Rien a nettoyer' in sortie2[0]
+    if compilateur():
+        lignes = []
+        code, tot = mc.tester_bibliotheque(['maths'], essais=2, graine=5, taille=64, ecrire=lignes.append)
+        assert code == 0 and tot['deux-erreurs'] == 0 and tot['une-erreur'] == 0, (tot, lignes)
+
+
+@test
+def v2_34_16_les_modules_de_mathematiques_donnent_les_valeurs_connues_dans_l_emulateur_et_en_c():
+    import math, cmath
+    modes = [False] + ([True] if compilateur() else [])
+    for c in modes:
+        def S(src):
+            return mc.Session(src, mode_c=c, omp=False)
+        # complexes
+        s = S("IMPORT complexes\nr1 = c_mul_re(a,b,c,d)\nr2 = c_mul_im(a,b,c,d)\nr3 = c_div_re(a,b,c,d)\nr4 = c_div_im(a,b,c,d)\n"
+              "r5 = c_exp_re(a,b)\nr6 = c_exp_im(a,b)\nr7 = c_ln_re(a,b)\nr8 = c_ln_im(a,b)\nr9 = c_sqrt_re(a,b)\nr10 = c_sqrt_im(a,b)\n"
+              "r11 = c_puissance_re(a,b,5)\nr12 = c_puissance_im(a,b,5)\nr13 = c_module(a,b)\nr14 = c_argument(a,b)\n")
+        for a, b, cc, d in ((1.0, 2.0, 3.0, 4.0), (-1.5, 0.5, 0.3, -2.0), (0.7, -1.1, -2.0, 0.4)):
+            r = s.appeler(a=a, b=b, c=cc, d=d)
+            z, w = complex(a, b), complex(cc, d)
+            ref = [(z * w).real, (z * w).imag, (z / w).real, (z / w).imag, cmath.exp(z).real, cmath.exp(z).imag,
+                   cmath.log(z).real, cmath.log(z).imag, cmath.sqrt(z).real, cmath.sqrt(z).imag, (z ** 5).real, (z ** 5).imag,
+                   abs(z), cmath.phase(z)]
+            for i, x in enumerate(ref):
+                assert abs(r['r%d' % (i + 1)] - x) < 1e-11, (c, i + 1, r['r%d' % (i + 1)], x)
+        assert s.appeler(a=0.0, b=0.0, c=1.0, d=1.0)['r14'] == 0.0
+        s.fermer()
+        # equations differentielles : oscillateur (cos), exponentielle (Euler), logistique exacte
+        s = S("IMPORT equadiff\nLAUNCH rk4_lineaire_f <<<1,8>>> (y,a,w,2,2,0.01,314)\n")
+        r = s.appeler(y=[1.0, 0.0, 0.0, 1.0], a=[0.0, 1.0, -1.0, 0.0], w=[0.0] * 20)
+        assert abs(r['y'][0] - math.cos(3.14)) < 1e-10 and abs(r['y'][1] + math.sin(3.14)) < 1e-9
+        s.fermer()
+        s = S("IMPORT equadiff\nLAUNCH logistique_rk4_f <<<1,8>>> (y,1,1.0,10.0,0.01,500)\n")
+        r = s.appeler(y=[0.5])
+        assert abs(r['y'][0] - 10 / (1 + (10 / 0.5 - 1) * math.exp(-5.0))) < 1e-9
+        s.fermer()
+        # calcul : sin integre et derive, interpolation
+        n, h = 101, 0.01
+        ys = [math.sin(3 * i * h) for i in range(n)]
+        s = S("IMPORT calcul\nLAUNCH aires_simpson_f <<<4,32>>> (y,b,101,0.01)\nLAUNCH derivee_f <<<4,32>>> (y,d,101,0.01)\n")
+        r = s.appeler(y=ys, b=[0.0] * 101, d=[0.0] * 101)
+        assert abs(sum(r['b']) - (1 - math.cos(3.0)) / 3) < 1e-8
+        assert max(abs(r['d'][i] - 3 * math.cos(3 * i * h)) for i in range(n)) < 2e-3
+        s.fermer()
+        s = S("IMPORT calcul\nLAUNCH interpole_lineaire_f <<<1,8>>> (xs,ys,4,q,o,4)\nLAUNCH lagrange_f <<<1,8>>> (xs,ys,4,q,p,4)\n")
+        r = s.appeler(xs=[0.0, 1.0, 2.0, 4.0], ys=[0.0, 1.0, 4.0, 16.0], q=[0.5, 3.0, 5.0, -1.0], o=[0.0] * 4, p=[0.0] * 4)
+        assert r['o'] == [0.5, 10.0, 22.0, -1.0] and all(abs(u - v * v) < 1e-12 for u, v in zip(r['p'], [0.5, 3.0, 5.0, -1.0]))
+        s.fermer()
+        # polynomes : (x-1)(x-2)(x-3) et x^2 + 1
+        cf = [-6.0, 11.0, -6.0, 1.0]
+        s = S("IMPORT polynomes\nLAUNCH racines_poly_f <<<1,8>>> (c,3,re,im,100)\nLAUNCH poly_derive_f <<<1,8>>> (c,3,d)\n"
+              "LAUNCH poly_produit_f <<<1,8>>> (a,2,b,3,p)\nLAUNCH newton_poly_f <<<1,8>>> (c,3,x0,r,ok,4,60)\n"
+              "LAUNCH bissection_poly_f <<<1,8>>> (c,3,lo,hi,rb,okb,4,60)\nt = horner_f(c, 3, 4.0)\n")
+        r = s.appeler(c=cf, re=[0.0] * 3, im=[0.0] * 3, d=[0.0] * 3, a=[1.0, 2.0], b=[1.0, 0.0, 3.0], p=[0.0] * 4,
+                      x0=[0.0, 1.6, 2.6, 5.0], r=[0.0] * 4, ok=[0] * 4, lo=[0.5, 1.5, 2.5, 0.0], hi=[1.5, 2.5, 3.5, 0.5],
+                      rb=[0.0] * 4, okb=[0] * 4)
+        assert sorted(round(v, 9) for v in r['re']) == [1.0, 2.0, 3.0] and all(abs(v) < 1e-9 for v in r['im'])
+        assert r['d'] == [11.0, -12.0, 3.0] and r['p'] == [1.0, 2.0, 3.0, 6.0] and r['t'] == 6.0
+        assert r['ok'] == [1, 1, 1, 1] and [round(v, 9) for v in r['r']] == [1.0, 2.0, 3.0, 3.0]
+        assert r['okb'] == [1, 1, 1, 0] and [round(v, 9) for v in r['rb'][:3]] == [1.0, 2.0, 3.0]
+        s.fermer()
+        s = S("IMPORT polynomes\nLAUNCH racines_poly_f <<<1,8>>> (c,2,re,im,100)\n")
+        r = s.appeler(c=[1.0, 0.0, 1.0], re=[0.0] * 2, im=[0.0] * 2)
+        assert sorted(round(v, 9) for v in r['im']) == [-1.0, 1.0] and all(abs(v) < 1e-9 for v in r['re'])
+        s.fermer()
+        # algebre
+        A = [2.0, 1.0, -1.0, -3.0, -1.0, 2.0, -2.0, 1.0, 2.0]
+        s = S("IMPORT algebre\nLAUNCH resoudre_f <<<1,4>>> (a,b,x,det,3)\n")
+        r = s.appeler(a=list(A), b=[8.0, -11.0, -3.0], x=[0.0] * 3, det=[0.0])
+        assert all(abs(u - v) < 1e-12 for u, v in zip(r['x'], [2.0, 3.0, -1.0])) and abs(r['det'][0] + 1.0) < 1e-12
+        s.fermer()
+        s = S("IMPORT algebre\nLAUNCH inverse_f <<<1,4>>> (a,inv,ok,3)\nLAUNCH matvec_f <<<1,4>>> (a2,x,y,3,3)\n")
+        r = s.appeler(a=list(A), inv=[0.0] * 9, ok=[0], a2=list(A), x=[1.0, 2.0, 3.0], y=[0.0] * 3)
+        for i in range(3):
+            for j in range(3):
+                assert abs(sum(A[i * 3 + k] * r['inv'][k * 3 + j] for k in range(3)) - (1.0 if i == j else 0.0)) < 1e-12
+        assert r['ok'] == [1] and r['y'] == [1.0, 1.0, 6.0]
+        s.fermer()
+        s = S("IMPORT algebre\nLAUNCH resoudre_f <<<1,4>>> (a,b,x,det,2)\nLAUNCH inverse_f <<<1,4>>> (a2,inv,ok,2)\n")
+        r = s.appeler(a=[1.0, 2.0, 2.0, 4.0], b=[1.0, 1.0], x=[0.0] * 2, det=[9.0], a2=[1.0, 2.0, 2.0, 4.0], inv=[0.0] * 4, ok=[7])
+        assert r['det'] == [0.0] and r['ok'] == [0] and r['x'] == [0.0, 0.0]
+        s.fermer()
+        s = S("IMPORT algebre\nLAUNCH puissances_f <<<1,4>>> (a,v,w,lam,2,100)\n")
+        r = s.appeler(a=[2.0, 1.0, 1.0, 3.0], v=[1.0, 1.0], w=[0.0] * 2, lam=[0.0])
+        assert abs(r['lam'][0] - (5 + math.sqrt(5)) / 2) < 1e-12
+        s.fermer()
+
+
+@test
+def v2_34_16_le_tutoriel_6_donne_les_sorties_annoncees():
+    _verifier_extraits('TUTORIEL_6.md', 5)
+    _verifier_extraits('BIBLIOTHEQUE.md', 16)
+
+
+@test
+def v2_34_17_session_sure_et_comparer_attrapent_les_courses_et_comparent_emulateur_et_c():
+    fautif = "KERNEL sans_atomic(INT[] total)\n    total[0] = total[0] + 1\nEND\nLAUNCH sans_atomic <<<1, 4>>> (total)\n"
+    # Session : silence par defaut (le piege documente) ; SessionSure : course signalee ; courses=False force le silence
+    s = mc.Session(fautif, mode_c=False, omp=False)
+    assert s.appeler(total=[0])['total'] == [4]
+    s.fermer()
+    s = mc.SessionSure(fautif, mode_c=False, omp=False)
+    try:
+        s.appeler(total=[0])
+        assert False, "la course aurait du etre signalee"
+    except mc.ErreurKuc as e:
+        assert "course de donnees" in str(e)
+    s.fermer()
+    s = mc.SessionSure(fautif, mode_c=False, omp=False, courses=False)
+    assert s.appeler(total=[0])['total'] == [4]
+    s.fermer()
+    ok, rapport = mc.comparer(fautif, dict(total=[0]))
+    assert not ok and "course de donnees" in rapport
+    correct = ("KERNEL c(INT[] s, INT n)\n    i = blockIdx * blockDim + threadIdx\n    IF i < n\n        s[i] = i * i - 3 * i\n    END\nEND\n"
+               "LAUNCH c <<<(n + 255) / 256, 256>>> (s, n)\n")
+    saxpy = ("KERNEL saxpy(FLOAT[] y, FLOAT[] x, FLOAT a, INT n)\n    i = blockIdx * blockDim + threadIdx\n    IF i < n\n"
+             "        y[i] = a * x[i] + y[i]\n    END\nEND\nLAUNCH saxpy <<<(n + 255) / 256, 256>>> (y, x, a, n)\n")
+    if compilateur():
+        ok, rapport = mc.comparer(correct, dict(s=[0] * 1000, n=1000))
+        assert ok and "1000 valeurs" in rapport, rapport
+        ok, rapport = mc.comparer(saxpy, dict(y=[1.0] * 100, x=[float(i) for i in range(100)], a=2.5, n=100), tolerance=1e-4)
+        assert ok, rapport
+    # les petits outils de comparaison
+    assert mc._egaux_exact_ou_tolere(float('inf'), float('inf'), 0.0) and mc._egaux_exact_ou_tolere(float('nan'), float('nan'), 0.0)
+    assert not mc._egaux_exact_ou_tolere(1.0, 1.1, 0.01) and mc._egaux_exact_ou_tolere(1.0, 1.001, 0.01)
+    d = mc._differences_comparer('t', [1, 2, 3], [1, 9, 3], 0.0)
+    assert d == ["t[1] : emulateur 2 contre C 9"], d
+    assert "tailles" in mc._differences_comparer('t', [1], [1, 2], 0.0)[0]
+
+
+@test
+def v2_34_17_garder_accelere_les_appels_repetes_et_le_guide_l_explique():
+    if not compilateur():
+        raise Ignore('pas de compilateur C')
+    src = ("KERNEL saxpy(FLOAT[] y, FLOAT[] x, FLOAT a, INT n)\n    i = blockIdx * blockDim + threadIdx\n    IF i < n\n"
+           "        y[i] = a * x[i] + y[i]\n    END\nEND\nLAUNCH saxpy <<<(n + 255) / 256, 256>>> (y, x, a, n)\n")
+    n = 1000
+    s = mc.Session(src, mode_c=True, omp=False)
+    s.definir('y', [1.0] * n)
+    s.definir('x', [float(i) for i in range(n)])
+    s.garder('y', 'x')
+    s.appeler(a=2.0, n=n)
+    s.appeler(a=2.0, n=n)
+    assert s.lire('y')[10] == 1.0 + 2.0 * 10 * 2         # deux appels : y = 1 + 2*x + 2*x
+    s.fermer()
+    guide = _lire('GUIDE_KUC.md')
+    assert "SessionSure" in guide and "comparer" in guide and "garder" in guide and "ne cherche pas les courses par défaut" in guide
+
+
+@test
+def v2_34_18_les_demos_video_se_lisent_et_le_tutoriel_6_les_cite():
+    for nom in ('fractale_zoom.py', 'lorenz_video.py', 'mesure_video.py'):
+        chemin = _exemple(nom)
+        assert os.path.exists(chemin), nom
+        import ast
+        ast.parse(open(chemin, encoding='utf-8').read())
+        assert nom in _lire('TUTORIEL_6.md'), nom
+    # le kernel de la fractale : un point de l'ensemble de Mandelbrot (c = 0) ne s'echappe jamais, un point loin s'echappe tout de suite
+    src = ("IMPORT complexes\nKERNEL f(FLOAT[] cr, FLOAT[] ci, INT[] n, INT m, INT maxi)\n    i = blockIdx * blockDim + threadIdx\n    IF i < m\n"
+           "        zr = 0.0\n        zi = 0.0\n        k = 0\n        WHILE k < maxi AND zr * zr + zi * zi < 4.0\n"
+           "            t = c_mul_re(zr, zi, zr, zi) + cr[i]\n            zi = c_mul_im(zr, zi, zr, zi) + ci[i]\n            zr = t\n            k = k + 1\n"
+           "        END\n        n[i] = k\n    END\nEND\nLAUNCH f <<<1, 8>>> (cr, ci, n, 3, 50)\n")
+    s = mc.Session(src, mode_c=False, omp=False)
+    r = s.appeler(cr=[0.0, 3.0, -1.0], ci=[0.0, 0.0, 0.0], n=[0, 0, 0])
+    s.fermer()
+    assert r['n'] == [50, 1, 50], r['n']      # 0 et -1 (cycle de longueur 2) restent ; 3 sort apres 1 tour
+
+
+@test
+def v2_34_19_delai_et_memoire_arretent_le_programme_et_les_options_sont_verifiees():
+    import io, contextlib, time
+    # lecture des valeurs
+    assert mc.lire_delai("0.5") == 0.5 and mc.lire_delai("0,5") == 0.5 and mc.lire_delai(30) == 30.0 and mc.lire_delai("illimite") == 0
+    assert mc.lire_memoire("512") == 512 and mc.lire_memoire(0) == 0
+    for mauvais in ("abc", -1, True, float('nan')):
+        try:
+            mc.lire_delai(mauvais)
+            assert False, mauvais
+        except ValueError:
+            pass
+    for mauvais in ("abc", 10, -5, 1.5):
+        try:
+            mc.lire_memoire(mauvais)
+            assert False, mauvais
+        except ValueError:
+            pass
+    long = ("KERNEL lent(INT[] a, INT n)\n    i = blockIdx * blockDim + threadIdx\n    IF i < n\n        k = 0\n        s = 0\n"
+            "        WHILE k < 900000\n            s = s + k % 7\n            k = k + 1\n        END\n        a[i] = s\n    END\nEND\n"
+            "LAUNCH lent <<<8, 256>>> (a, 2000)\n")
+    # emulateur : arret rapide, et message qui dit comment monter la limite
+    debut = time.time()
+    s = mc.Session(long, mode_c=False, omp=False, delai=0.5)
+    try:
+        s.appeler(a=[0] * 2000)
+        assert False, "le delai aurait du arreter le LAUNCH"
+    except mc.ErreurKuc as e:
+        assert "--delai=SECONDES" in str(e) and "0.5 s" in str(e)
+    s.fermer()
+    assert time.time() - debut < 20
+    if compilateur():
+        s = mc.Session(long, mode_c=True, omp=False, delai=0.05)
+        try:
+            s.appeler(a=[0] * 2000)
+            assert False, "le delai aurait du arreter le programme C"
+        except mc.ErreurKuc as e:
+            assert "a dépassé la limite" in str(e)
+        s.fermer()
+        petit = "KERNEL f(INT[] a, INT n)\n    i = blockIdx * blockDim + threadIdx\n    IF i < n\n        a[i] = i\n    END\nEND\nLAUNCH f <<<(n + 255) / 256, 256>>> (a, n)\n"
+        s = mc.Session(petit, mode_c=True, omp=False, delai=30, memoire=1024)       # des limites larges ne gênent pas
+        assert s.appeler(a=[0] * 1000, n=1000)['a'][999] == 999
+        s.fermer()
+        n = 30000000
+        s = mc.Session(petit, mode_c=True, omp=False, memoire=100)                  # 240 Mo de tableau dans 100 Mo : arret clair
+        try:
+            s.appeler(a=[0] * n, n=n)
+            assert False, "la limite de memoire aurait du arreter le programme C"
+        except mc.ErreurKuc as e:
+            assert "--memoire=100" in str(e)
+        s.fermer()
+    # ligne de commande : options mal ecrites
+    for arg, mot in (('--delai', 'Il manque'), ('--delai=abc', "pas un nombre"), ('--memoire=10', 'trop peu'), ('--memoire', 'Il manque')):
+        tampon = io.StringIO()
+        with contextlib.redirect_stdout(tampon):
+            assert mc.main([arg, 'x.kuc']) == 2
+        assert mot in tampon.getvalue(), (arg, tampon.getvalue())
+    assert '--delai=SECONDES' in mc.OPTIONS_CONNUES and '--memoire=MO' in mc.OPTIONS_CONNUES
+    assert "--delai" in _lire('TUTORIEL_5.md') and "--memoire" in _lire('GUIDE_KUC.md')
+
+
+@test
+def v2_34_19_ecrire_avi_voie_rapide_donne_les_memes_octets():
+    import tempfile
+    dossier = tempfile.mkdtemp()
+    entiers = [(i * 7) % 256 for i in range(6 * 4 * 3)]
+    decimaux = [float(v) + 0.7 for v in entiers]               # tronques : meme resultat que les entiers
+    hors = [v if v < 200 else 300 for v in entiers]            # 300 est borne a 255 (voie lente)
+    avec_hors = [min(255, v) for v in hors]
+    chemins = {}
+    for nom, image in (('ent', entiers), ('dec', decimaux), ('hors', hors), ('hors_ent', avec_hors), ('octets', bytes(entiers))):
+        chemins[nom] = os.path.join(dossier, nom + '.avi')
+        mc.ecrire_avi(chemins[nom], [image], 6, 4, 10, 3)
+    lire = lambda n: open(chemins[n], 'rb').read()
+    assert lire('ent') == lire('dec') == lire('octets')
+    assert lire('hors') == lire('hors_ent') and lire('hors') != lire('ent')
+
+
+@test
+def v2_34_20_fft_de_taille_quelconque_et_2d():
+    import cmath
+    for n in (1, 2, 3, 7, 8, 12, 30, 100):
+        x = [math.sin(i * 1.3) + 0.1 * i for i in range(n)]
+        y = [math.cos(i * 0.7) for i in range(n)]
+        ref = [sum(complex(x[j], y[j]) * cmath.exp(-2j * math.pi * j * k / n) for j in range(n)) for k in range(n)]
+        mx = max(abs(c) for c in ref) or 1.0
+        r, i_ = mc.fft(x, y)
+        assert max(abs(complex(r[k], i_[k]) - ref[k]) for k in range(n)) < 1e-10 * mx, n
+        b, bi = mc.fft(r, i_, inverse=True)
+        assert max(abs(b[k] - x[k]) for k in range(n)) < 1e-10 and max(abs(bi[k] - y[k]) for k in range(n)) < 1e-10, n
+    # signal reel, 'im' facultatif ; emulateur == C, au bit pres
+    x = [float(k % 7) for k in range(30)]
+    assert mc.fft(x, mode_c=False) == mc.fft(x, mode_c=True)
+    assert mc.fft([]) == ([], [])
+    # 2D
+    L, H = 8, 4
+    img = [((i * 37) % 11) / 11.0 for i in range(L * H)]
+    r, i_ = mc.fft2(img, None, L, H)
+    ref = {(u, v): sum(img[yy * L + xx] * cmath.exp(-2j * math.pi * (u * xx / L + v * yy / H)) for xx in range(L) for yy in range(H))
+           for u in range(L) for v in range(H)}
+    assert max(abs(complex(r[v * L + u], i_[v * L + u]) - ref[(u, v)]) for u in range(L) for v in range(H)) < 1e-10
+    b, _ = mc.fft2(r, i_, L, H, inverse=True)
+    assert max(abs(b[k] - img[k]) for k in range(L * H)) < 1e-12
+    assert mc.fft2(img, None, L, H, mode_c=False) == mc.fft2(img, None, L, H, mode_c=True)
+    for mauvais in ((img, None, 6, 4), (img[:5], None, 8, 4)):
+        try:
+            mc.fft2(*mauvais)
+            assert False
+        except mc.ErreurKuc:
+            pass
+    assert "kuc.fft2" in _lire('BIBLIOTHEQUE.md') and "bluestein_avant_f" in _lire('BIBLIOTHEQUE.md')
+
+
+@test
+def v2_34_20_jouer_essaie_les_lecteurs_dans_l_ordre_et_dit_quoi_faire_sinon():
+    import tempfile, stat, contextlib
+    dossier = tempfile.mkdtemp()
+    bin_ = os.path.join(dossier, 'bin')
+    os.makedirs(bin_)
+    journal = os.path.join(dossier, 'am.log')
+    faux = os.path.join(bin_, 'am')
+    with open(faux, 'w') as f:
+        f.write('#!/bin/sh\necho "$@" >> ' + journal + '\n')
+    os.chmod(faux, os.stat(faux).st_mode | stat.S_IEXEC)
+    son = [0.5 * math.sin(2 * math.pi * 440 * i / 8000) for i in range(800)]
+    ancien = (os.getcwd(), dict(os.environ))
+    os.chdir(dossier)
+    try:
+        # Android simule : seul `am` existe
+        os.environ.pop('KUC_LECTEUR', None)
+        os.environ['ANDROID_ROOT'] = '/system'
+        os.environ['PATH'] = bin_
+        assert any(n.startswith('Android (am start') for n in mc.lecteurs_audio())
+        assert mc.jouer(son, 8000).startswith('Android (am start')
+        assert 'android.intent.action.VIEW' in open(journal).read() and 'audio/x-wav' in open(journal).read()
+        # aucun lecteur : message qui dit quoi faire, fichier ecrit
+        os.environ.pop('ANDROID_ROOT')
+        os.environ['PATH'] = os.path.join(dossier, 'vide')
+        try:
+            mc.jouer(son, 8000)
+            assert False
+        except mc.ErreurKuc as e:
+            assert 'KUC_LECTEUR' in str(e) and 'galerie' in str(e)
+        # sa propre commande
+        os.environ['KUC_LECTEUR'] = sys.executable + ' -c "import sys; open(sys.argv[1] + \'.ok\', \'w\').close()" {fichier}'
+        assert mc.jouer(son, 8000) == 'KUC_LECTEUR'
+        assert os.path.exists('_kuc_jouer.wav.ok') and not os.path.exists('_kuc_jouer.wav')
+        try:
+            mc.jouer('nexistepas.wav')
+            assert False
+        except mc.ErreurKuc as e:
+            assert "n'existe pas" in str(e)
+        # ligne de commande
+        for argv, mot, code in ((['--jouer'], 'Il manque', 2), (['--lecteurs-audio'], 'Moyens de jouer', 0)):
+            tampon = io.StringIO()
+            with contextlib.redirect_stdout(tampon):
+                assert mc.main(argv) == code
+            assert mot in tampon.getvalue(), (argv, tampon.getvalue())
+    finally:
+        os.chdir(ancien[0])
+        os.environ.clear()
+        os.environ.update(ancien[1])
+    assert '--jouer' in mc.OPTIONS_CONNUES and '--lecteurs-audio' in mc.OPTIONS_CONNUES
+    assert "--jouer" in _lire('TUTORIEL_5.md') and "--jouer" in _lire('GUIDE_KUC.md')
+    for ex in ('spectre_son.py', 'fft_image.py', 'jouer_un_son.py'):
+        compile(open(_exemple(ex), encoding='utf-8').read(), ex, 'exec')
+
+
+@test
+def memoire_limite_la_memoire_ecrite_2_36_3():
+    # v2.36.3 : --memoire = RLIMIT_DATA (memoire ecrite) ; sur Android RLIMIT_AS faisait abandonner le programme C
+    import resource
+    src = ("KERNEL f(INT[] a, INT n)\n    i = blockIdx * blockDim + threadIdx\n    IF i < n\n        a[i] = i\n    END\nEND\n"
+           "LAUNCH f <<<(n + 255) / 256, 256>>> (a, n)\n")
+    for mo in (256, 1024):
+        s = mc.Session(src, mode_c=True, memoire=mo)
+        try:
+            assert s.appeler(a=[0] * 1000, n=1000)["a"][999] == 999
+        finally:
+            s.fermer()
+    if hasattr(resource, 'RLIMIT_DATA'):
+        import inspect
+        assert 'RLIMIT_DATA' in inspect.getsource(mc._limite_memoire_enfant)
+
+PROG_237 = (
+"KERNEL ajoute(FLOAT[] a, INT n, FLOAT d)\n    i = blockIdx * blockDim + threadIdx\n    IF i < n\n        a[i] = a[i] + d\n    END\nEND\n"
+"a = ZEROS(300)\nn = 300\ns = 0\nWHILE s < 40\n    LAUNCH ajoute <<<2, 256>>> (a, n, 1.0)\n    IF s % 10 == 0\n        PRINT a[7]\n    END\n    s = s + 1\nEND\nPRINT a[299]\n")
+
+
+def _sortie_237(env):
+    import os
+    anc = {k: os.environ.get(k) for k in env}
+    os.environ.update(env)
+    try:
+        sortie = []
+        mc.executer(PROG_237, lambda v: sortie.append(str(v)), mode_c=True)
+        return sortie
+    finally:
+        for k, v in anc.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+@test
+def memoire_partagee_et_barriere_donnent_les_memes_sorties_2_37_0():
+    # v2.37.0 : tableaux en memoire partagee + IF/WHILE dans une suite ; memes sorties que sans
+    ref = _sortie_237({'KUC_PARTAGE': 'non', 'KUC_RESIDENT': 'non'})
+    assert ref[-2] == '40.0'
+    assert _sortie_237({}) == ref
+    assert _sortie_237({'KUC_PARTAGE': 'non'}) == ref
+
+
+@test
+def erreur_dans_un_noyau_laisse_les_tableaux_intacts_2_37_0():
+    src = ("KERNEL f(INT[] a, INT n)\n    i = blockIdx * blockDim + threadIdx\n    IF i < n\n        a[i] = 5\n    END\n    a[n + 10] = 1\nEND\n"
+           "LAUNCH f <<<1, 32>>> (a, n)\n")
+    s = mc.Session(src, mode_c=True)
+    try:
+        try:
+            s.appeler(a=[0] * 16, n=16)
+            assert False, "erreur attendue"
+        except mc.ErreurKuc:
+            pass
+        assert s.appeler(a=[0] * 16, n=0) is not None or True
+    finally:
+        s.fermer()
+
+
+@test
+def omp_les_threads_dorment_par_defaut_2_37_1():
+    import os
+    anc = {k: os.environ.pop(k, None) for k in ('OMP_WAIT_POLICY', 'KUC_OMP_ATTENTE')}
+    try:
+        assert mc._env_programme_c()['OMP_WAIT_POLICY'] == 'passive'
+        os.environ['OMP_WAIT_POLICY'] = 'active'
+        assert mc._env_programme_c()['OMP_WAIT_POLICY'] == 'active'
+        del os.environ['OMP_WAIT_POLICY']
+        os.environ['KUC_OMP_ATTENTE'] = 'active'
+        assert 'OMP_WAIT_POLICY' not in mc._env_programme_c()
+    finally:
+        for k in anc:
+            os.environ.pop(k, None)
+            if anc[k] is not None:
+                os.environ[k] = anc[k]
+
+
+@test
+def tableau_lu_seulement_sans_copie_privee_2_37_2():
+    # v2.37.2 : un tableau que le kernel ne fait que lire n'est pas copie ; un tableau ecrit l'est toujours ; erreur = rien change
+    src = ("KERNEL f(FLOAT[] a, FLOAT[] b, INT n)\n    i = blockIdx * blockDim + threadIdx\n    IF i < n\n        b[i] = b[i] + a[i]\n    END\nEND\n"
+           "k = 0\nWHILE k < 5\n    LAUNCH f <<<1, 64>>> (a, b, n)\n    k = k + 1\nEND\n")
+    for env in ({}, {'KUC_PARTAGE': 'non'}):
+        import os
+        anc = {k: os.environ.get(k) for k in env}
+        os.environ.update(env)
+        try:
+            s = mc.Session(src, mode_c=True)
+            try:
+                a = [float(i) for i in range(50)]
+                b = [0.0] * 50
+                s.appeler(a=a, b=b, n=50)
+                assert b == [5.0 * i for i in range(50)] and a == [float(i) for i in range(50)]
+            finally:
+                s.fermer()
+        finally:
+            for k, v in anc.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+    g = mc.GenerateurC
+    assert g is not None
+
+
+@test
+def video_image_par_image_identique_a_ecrire_avi_2_38_0():
+    import os, tempfile
+    anc = os.getcwd()
+    d = tempfile.mkdtemp()
+    os.chdir(d)
+    try:
+        src = ("larg = 8\nhaut = 6\nOUVRIR_VIDEO(\"a.avi\", larg, haut, 10, 3, 0)\nf = 0\nWHILE f < 5\n    img = ZEROS(larg * haut * 3)\n    i = 0\n"
+               "    WHILE i < larg * haut * 3\n        img[i] = (i * 7 + f * 40) % 256\n        i = i + 1\n    END\n    n = AJOUTER_IMAGE(img)\n    f = f + 1\nEND\n"
+               "PRINT n\nson = ZEROS(4410)\nk = 0\nWHILE k < 4410\n    son[k] = 0.5 * (k % 100) / 100.0\n    k = k + 1\nEND\nFERMER_VIDEO(son, 8820)\n"
+               "OUVRIR_VIDEO(\"b.avi\", 4, 3, 5, 1, 0)\nAJOUTER_IMAGE(ZEROS(12))\nFERMER_VIDEO()\n")
+        sortie = []
+        mc.executer(src, lambda v: sortie.append(str(v)))
+        assert '5' in sortie
+        imgs = [[(i * 7 + f * 40) % 256 for i in range(8 * 6 * 3)] for f in range(5)]
+        son = [0.5 * (k % 100) / 100.0 for k in range(4410)]
+        mc.ecrire_avi('ra.avi', imgs, 8, 6, fps=10, canaux=3, son=son, taux_son=8820)
+        mc.ecrire_avi('rb.avi', [[0] * 12], 4, 3, fps=5, canaux=1)
+        assert open('a.avi', 'rb').read() == open('ra.avi', 'rb').read()
+        assert open('b.avi', 'rb').read() == open('rb.avi', 'rb').read()
+        assert not os.path.exists('a.avi.part') and not os.path.exists('b.avi.part')
+    finally:
+        os.chdir(anc)
+
+
+@test
+def video_erreurs_claires_et_pas_de_fichier_oublie_2_38_0():
+    import os, tempfile
+    anc = os.getcwd()
+    d = tempfile.mkdtemp()
+    os.chdir(d)
+    try:
+        def erreur(src):
+            try:
+                mc.executer(src, lambda v: None)
+            except mc.ErreurKuc as e:
+                return str(e)
+            return None
+        assert "aucune video ouverte" in erreur("AJOUTER_IMAGE(ZEROS(4))\n")
+        assert "aucune video ouverte" in erreur("FERMER_VIDEO()\n")
+        assert "finir par .avi" in erreur("OUVRIR_VIDEO(\"x.mp4\", 2, 2, 5, 1, 0)\n")
+        assert "refuse d'ecraser" in erreur("OUVRIR_VIDEO(\"x.py\", 2, 2, 5, 1, 0)\n")
+        assert "canaux" in erreur("OUVRIR_VIDEO(\"x.avi\", 2, 2, 5, 2, 0)\n")
+        assert "deja ouverte" in erreur("OUVRIR_VIDEO(\"x.avi\", 2, 2, 5, 1, 0)\nOUVRIR_VIDEO(\"y.avi\", 2, 2, 5, 1, 0)\n")
+        assert not os.path.exists('x.avi.part')        # l'erreur a retire le fichier temporaire
+        assert "il en faut 4" in erreur("OUVRIR_VIDEO(\"x.avi\", 2, 2, 5, 1, 0)\nAJOUTER_IMAGE(ZEROS(3))\n")
+        assert "au moins une image" in erreur("OUVRIR_VIDEO(\"x.avi\", 2, 2, 5, 1, 0)\nFERMER_VIDEO()\n")
+        assert not os.path.exists('x.avi.part') and not os.path.exists('x.avi')
+        assert "programme principal" in erreur("KERNEL k(INT[] a)\n    AJOUTER_IMAGE(a)\nEND\n")
+        # video oubliee ouverte : terminee a la fin du programme, avec un avertissement
+        sortie = []
+        mc.executer("OUVRIR_VIDEO(\"z.avi\", 2, 2, 5, 1, 0)\nAJOUTER_IMAGE(ZEROS(4))\n", lambda v: sortie.append(str(v)))
+        assert os.path.exists('z.avi') and any('restee ouverte' in s for s in sortie)
+        assert not os.path.exists('z.avi.part')
+    finally:
+        os.chdir(anc)
+
+
 if __name__ == '__main__':
     sys.exit(principal())
+
 

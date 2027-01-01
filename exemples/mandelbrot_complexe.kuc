@@ -1,0 +1,44 @@
+# Mandelbrot avec le TYPE COMPLEX (v2.35.0)
+# Un thread = un point c du plan ; on repete  z = z * z + c  tant que le module de z reste < 2.
+# COMPLEX[] c : une liste de PAIRES entrelacees [re0, im0, re1, im1, ...] : c[i] est le complexe i.
+# Dans le kernel :  z = COMPLEX(0.0, 0.0)   z * z + c[i]   ABS(z) (= module)   RE(z)   IM(z)   CONJ(z)
+# Memes resultats en emulateur et en C (verifie par --comparer).
+KERNEL mandel(INT[] iter, COMPLEX[] c, INT n, INT maxi)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        z = COMPLEX(0.0, 0.0)
+        k = 0
+        WHILE k < maxi AND ABS(z) < 2.0
+            z = z * z + c[i]
+            k = k + 1
+        END
+        iter[i] = k
+    END
+END
+
+larg = 48
+haut = 20
+n = larg * haut
+c = ZEROS(2 * n)
+FOR y = 0 UNTIL haut
+    FOR x = 0 UNTIL larg
+        c[2 * (y * larg + x)] = -2.2 + x * 3.2 / larg
+        c[2 * (y * larg + x) + 1] = -1.2 + y * 2.4 / haut
+    END
+END
+iter = ZEROS(n)
+LAUNCH mandel <<<(n + 63) / 64, 64>>> (iter, c, n, 60)
+
+symboles = " .:-=+*#%@"
+FOR y = 0 UNTIL haut
+    ligne = ""
+    FOR x = 0 UNTIL larg
+        v = iter[y * larg + x]
+        IF v >= 60
+            ligne = ligne + "@"
+        ELSE
+            ligne = ligne + CAR(symboles, v * 8 / 60)
+        END
+    END
+    PRINT ligne
+END

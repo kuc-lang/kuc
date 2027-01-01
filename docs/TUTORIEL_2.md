@@ -249,4 +249,5 @@ C'est exactement ce que fait le kernel `luminosite` de la bibliothèque `images`
 
 - [**La bibliothèque**](BIBLIOTHEQUE.md) : des dizaines de kernels et de fonctions déjà écrits, un exemple pour chaque module.
 - [**Le glossaire**](GLOSSAIRE.md) : chaque mot de KuC en une page.
+- [**Tutoriel 3**](TUTORIEL_3.md) : le son, les notes, la FFT (quelle fréquence contient ce son ?) ; [**tutoriel 4**](TUTORIEL_4.md) : images animées et vidéo ; [**tutoriel 5**](TUTORIEL_5.md) : les outils pour comprendre un programme (`--verifier`, `--pas-a-pas`, `--formater`, `--console`) ; [**tutoriel 6**](TUTORIEL_6.md) : les mathématiques (complexes, équations différentielles, racines, systèmes).
 - Les exemples `python kuc.py --exemples` : `reduction.kuc`, `tuile.kuc`, `warps.kuc`, `photo.kuc` reprennent ces idées en plus grand.

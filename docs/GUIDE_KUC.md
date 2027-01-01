@@ -1,4 +1,4 @@
-# GUIDE KuC (v2.33) — les commandes et comment s'en servir
+# GUIDE KuC (v2.39) — les commandes et comment s'en servir
 
 > **KuC** = *Kernel Unified Compiler*. Jusqu'à la v2.21 le projet s'appelait « mini_cuda » (fichier `mini_cuda.py`, API `kuda.py`, programmes `.kuda`). Il s'appelle maintenant **KuC** : `kuc.py`, `kuc_api.py`, programmes `.kuc`. Les anciens `mini_cuda.py` et `kuda.py` sont de petits fichiers qui redirigent vers les nouveaux ; toute extension de programme reste acceptée.
 
@@ -21,16 +21,24 @@ cd Download/KuC
 | voir ce que la bibliothèque offre | `python kuc.py --bibliotheque` |
 | voir le C généré | `python kuc.py --c --ecrire-c prog.kuc` (écrit `kernel_<nom>.c`) |
 | mesurer le temps du C | `python kuc.py --c --temps prog.kuc` |
+| voir OÙ passe le temps (par kernel) et recevoir des conseils | `python kuc.py --c --profil prog.kuc` |
+| voir ligne par ligne ce que fait UN thread (valeurs, tests, cases écrites) | `python kuc.py --suivre=3 prog.kuc` (ou `--suivre=BLOC:THREAD`) |
 | utiliser tous les cœurs | `python kuc.py --c --omp prog.kuc` |
+| limiter le temps d'un LAUNCH (30 s) | `python kuc.py --delai=30 prog.kuc` |
+| jouer un son / voir comment le jouer ici | `python kuc.py --jouer a.wav` / `python kuc.py --lecteurs-audio` |
+| limiter la mémoire du programme C (512 Mo) | `python kuc.py --c --memoire=512 prog.kuc` |
 | couper le détecteur de courses | `python kuc.py --sans-courses prog.kuc` |
 | voir le texte d'aide | `python kuc.py --aide` |
+| l'aide d'un mot ou d'un outil, avec exemple | `python kuc.py --aide ABS` (ou `--aide tri_i`) |
 | écrire un kernel pour GPU (OpenCL) | `python kuc.py --ecrire-opencl prog.kuc` (écrit `opencl/<kernel>.cl`) |
 | faire tourner ce `.cl` sur le CPU et le comparer à l'émulateur | `python kuc.py --comparer --opencl prog.kuc` |
 | savoir si ton téléphone a un GPU OpenCL (v2.17) | `python kuc.py --sonde-opencl` |
 | lancer le `.cl` sur le **vrai** appareil et le comparer à l'émulateur (v2.17) | `python kuc.py --opencl-reel exemples/appareil_reel.kuc` |
-| lancer les tests | `python test_kuc.py` (attendu sur téléphone : `343/343 tests passent (2 ignores)` : le test qui demande clang et celui des anciens noms, absents du dépôt public, sont ignorés ; `344/344 tests passent (1 ignores)` si clang est installé) |
+| lancer les tests | `python test_kuc.py` (attendu sur téléphone : `350/350 tests passent (2 ignores)` : le test qui demande clang et celui des anciens noms, absents du dépôt public, sont ignorés ; `351/351 tests passent (1 ignores)` si clang est installé) |
 | valider sur un vrai OpenCL (Colab, voir 6septies) | `python valider_opencl_reel.py` |
 | lancer le fuzzer | `python fuzz_c.py 300 10` (300 programmes au hasard, graine 10) |
+| fuzzer « sain » (vrais calculs, pas d'erreurs) | `python fuzz_c.py 300 10 sain` |
+| chercher et supprimer (avec ton accord) la vieille copie kuc_restrict.py | `python nettoyer_depot.py` (ou `--liste` pour seulement voir) |
 | fuzzer pour OpenCL | `python fuzz_c.py 300 10 opencl` |
 | voir la bibliothèque côté Python | `python kuc_api.py` |
 
@@ -69,6 +77,7 @@ PRINT c                               # [2, 4, 6, 8]
 - `LAUNCH k <<<blocs, threads>>> (arguments)`. En 2D : `<<<(3, 3), (2, 2)>>>`, puis `threadIdx.x`, `threadIdx.y`…
 - Depuis la 2.33, `LAUNCH` peut être dans un `FOR`, un `WHILE` ou un `IF` du programme principal (répéter un kernel N fois) : `FOR pas = 0 UNTIL 100` puis `LAUNCH etape <<<1, 64>>> (a, b)`. L'en-tête `[LAUNCH …]` n'apparaît qu'une fois, avec le nombre total de lancements à la fin. Dans un `KERNEL` ou une `FUNC`, c'est interdit.
 - `SHARED INT tmp[8]` : mémoire partagée du bloc ; `SYNC` : tous les threads du bloc s'attendent.
+- `LOCAL INT v[4]` (v2.39) : petit tableau **privé à chaque thread** (zéros au départ, taille constante de 1 à 64, au plus 256 threads par bloc).
 - `SHARED INT tuile[4][8]` : mémoire partagée **2D** (4 lignes, 8 colonnes), lue et écrite avec `tuile[ligne][colonne]`.
   Chaque indice est vérifié contre sa dimension. Les dimensions sont des entiers écrits en chiffres.
 - `warpSize` (32), `laneIdx` (place du thread dans son warp, 0 à 31), `warpIdx` (numéro du warp dans le bloc) : on les lit, on ne les modifie pas.
@@ -153,8 +162,10 @@ total = 12 ; i = 8
 **Maths, hasard et fichiers** (v2.32) :
 - `IMPORT maths` donne `exp_f`, `log_f`, `puissance_f(x, y)`, `sin_f`, `cos_f` (en radians) `tan_f`, `atan_f`, `atan2_f(y, x)` (l'angle d'un point, de −π à π) et `normale_f(u1, u2)` (un nombre de loi normale à partir de deux nombres de `]0, 1[`). Elles sont écrites en KuC avec `+ - * /` seulement : **résultat identique** dans l'émulateur, en C et en OpenCL (précision d'environ 1e-15). `log_f` d'un nombre négatif ou nul rend `-1e300` (valeur d'alerte, pas d'erreur).
 - `IMPORT aleatoire` : `rand_graine(id, graine)` donne un état de départ **à chaque thread**, `rand_suivant(s)` l'état suivant, `rand_unite_f(s)` un `FLOAT` strictement entre 0 et 1, `rand_entier(s, n)` un entier de 0 à `n - 1`. Même programme, mêmes nombres : un test reste rejouable.
-- Fichiers, **dans le programme principal** (pas dans un kernel) : `LIRE_IMAGE("photo.png")` (ou `.pgm`) rend les pixels en niveaux de gris, avec `LARGEUR_IMAGE(...)` et `HAUTEUR_IMAGE(...)` ; `ECRIRE_IMAGE("sortie.png", pixels, largeur, hauteur)` écrit un PNG ou un PGM gris (les valeurs sont ramenées entre 0 et 255) ; `LIRE_CSV("t.csv")` rend tous les nombres d'un fichier de chiffres, `COLONNES_CSV(...)` le nombre de colonnes, `ECRIRE_CSV("t.csv", tableau, colonnes)` écrit. Le nom d'un fichier est **relatif** au dossier du programme (pas de chemin absolu, pas de `..`), et on n'écrase jamais un `.kuc` ou un `.py`. En lecture, le PNG doit être en 8 bits, sans entrelacement.
+- Fichiers, **dans le programme principal** (pas dans un kernel) : `LIRE_IMAGE("photo.png")` (ou `.pgm`) rend les pixels en niveaux de gris, avec `LARGEUR_IMAGE(...)` et `HAUTEUR_IMAGE(...)` ; `ECRIRE_IMAGE("sortie.png", pixels, largeur, hauteur)` écrit un PNG ou un PGM gris (les valeurs sont ramenées entre 0 et 255) ; `LIRE_CSV("t.csv")` rend tous les nombres d'un fichier de chiffres, `COLONNES_CSV(...)` le nombre de colonnes, `ECRIRE_CSV("t.csv", tableau, colonnes)` écrit ; `LIRE_SON("a.wav")` rend un son (nombres de -1.0 à 1.0, plusieurs voies : moyenne), `TAUX_SON("a.wav")` son nombre d'échantillons par seconde, `ECRIRE_SON("b.wav", tableau, taux)` écrit un WAV mono 16 bits (taux de 1000 à 400000, valeurs ramenées entre -1.0 et 1.0). **Vidéos (v2.38.0)** : `OUVRIR_VIDEO("film.avi", largeur, hauteur, images_par_seconde, canaux)` ouvre une vidéo (`canaux` = 1 pour du gris, 3 pour de la couleur : rouge, vert, bleu de chaque pixel l'un derrière l'autre) ; dans ta boucle, `AJOUTER_IMAGE(tableau)` y range une image (`largeur × hauteur × canaux` nombres de 0 à 255, les autres valeurs sont bornées) et rend le nombre d'images déjà là ; `FERMER_VIDEO()` termine le fichier, ou `FERMER_VIDEO(son, taux)` y ajoute un son (nombres de -1.0 à 1.0). Les images ne restent pas en mémoire : chacune est rangée sur le disque tout de suite. Un sixième argument facultatif d'`OUVRIR_VIDEO` règle la qualité JPEG (1 à 100 ; 0 = images brutes, lourdes) ; sans lui, kuc prend 85 si PIL est installé, sinon des images brutes. Une seule vidéo à la fois ; si on oublie `FERMER_VIDEO()`, la vidéo est terminée à la fin du programme avec un avertissement. Le fichier est le même que celui de `kuc.ecrire_avi` avec les mêmes images. Voir `IMPORT sons` dans docs/BIBLIOTHEQUE.md. Le nom d'un fichier est **relatif** au dossier du programme (pas de chemin absolu, pas de `..`), et on n'écrase jamais un `.kuc` ou un `.py`. En lecture, le PNG doit être en 8 bits, sans entrelacement.
 - Exemple complet qui utilise les trois : `exemples/industrial_vision.kuc` (contrôle qualité : modèle de pièce, photos avec défauts tirés au hasard, comparaison, rapport, images `.png` écrites).
+
+**Écrire un nombre avec des décimales : `FIXE`** (v2.39) : `FIXE(x, d)` donne le nombre `x` écrit avec `d` décimales (0 à 15), **arrondi au plus proche** (à égalité, on s'éloigne de zéro : `FIXE(2.5, 0)` donne `3`). `x = 3.14159` puis `PRINT "pi =", FIXE(x, 2)` écrit `pi = 3.14`. Le résultat est un texte : `"total : " + FIXE(t, 1) + " kg"`. Comme `CAR`, il s'utilise dans le programme principal, pas dans un kernel. Un petit négatif qui s'arrondit à zéro s'écrit `0.00`, pas `-0.00`.
 
 **Dessiner avec des caractères : `CAR`** (v2.30) : `CAR(texte, i)` donne le `i`-ème caractère d'un texte (le premier est le numéro 0). Avec une « rampe » du plus clair au plus foncé, un nombre devient un caractère : `rampe = " .:-=+*#%@"` puis `PRINT CAR(rampe, 7)` écrit `#`. Un texte se range dans une variable du programme principal ; ni `CAR` ni les textes ne s'utilisent dans un kernel (le kernel calcule des nombres, l'hôte les affiche). Exemple complet : `exemples/raytracer.kuc`.
 
@@ -443,7 +454,7 @@ Une `FUNC` peut donc s'appeler partout : dans un kernel (une fois par thread) et
 - `IMPORT matrices` : `matmul_i`, `transpose_i` (et `_f`) — grille 2D.
 - `IMPORT reductions` : `somme_blocs_i`, `min_blocs_i`, `max_blocs_i` (et `_f`) — 256 threads par bloc.
 - `IMPORT histogrammes` : `histogramme_i`.
-- `IMPORT maths` : FUNC `carre_i`, `borner_i(x, bas, haut)`, `signe_i`, `pgcd(a, b)`, `puissance(x, n)`, et en
+- `IMPORT maths` : FUNC `carre_i`, `borner_i(x, bas, haut)`, `signe_i`, `pgcd(a, b)`, `ppcm(a, b)`, `puissance(x, n)`, et en
   réels `carre_f`, `borner_f`, `signe_f`, `melange(a, b, t)`.
 - `IMPORT statistiques` : FUNC `moyenne_i`, `etendue_i`, `moyenne_f`, `etendue_f`, `variance_f`, `ecart_type_f`, `covariance_f`.
 - `IMPORT tri` : kernels `tri_i`, `tri_f` (UN bloc d'au moins n/2 threads) et FUNC `est_trie_i`, `est_trie_f`.
@@ -642,6 +653,58 @@ LAUNCH matmul_tuiles_f <<<((p + 15) / 16, (n + 15) / 16), (16, 16)>>> (a, b, c, 
 * Principe : le bloc recopie une tuile 16 × 16 de `a` et de `b` dans `SHARED`, tous les threads s'en servent, puis tuile suivante : chaque case n'est lue qu'une fois au lieu de seize.
 * Sur ton téléphone ou dans l'émulateur, les tuiles ne vont pas plus vite (elles font plus d'instructions) : leur intérêt est sur un **GPU**. `python bench_gpu.py` mesure le produit simple et le produit en tuiles (Gflops) et dit si les tuiles gagnent.
 
+## 6decies. Voir comment les blocs sont répartis entre les cœurs (v2.34.24)
+
+En mode C avec OpenMP (`omp=True` ou `--omp`), KuC distribue les blocs d'un LAUNCH aux cœurs. Deux variables d'environnement permettent de regarder et d'essayer :
+
+- `KUC_TRACE_BLOCS=trace.txt` : pour chaque LAUNCH, une ligne `LAUNCH G B par`, puis une ligne `bloc coeur début fin` par bloc (en secondes ; seulement si G ≤ 1 000 000).
+- `KUC_PLANNING=static|dynamic|guided|auto` : `static` (l'ancien comportement ; plus le défaut depuis la 2.39) donne d'avance un paquet de blocs voisins à chaque cœur ; `dynamic` donne le bloc suivant au premier cœur libre (équilibré, mais plus lent si les blocs sont minuscules) ; `auto` (le défaut) donne les blocs par petits paquets : mesuré sur 8 cœurs, ×0,32 sur des blocs inégaux (fractale), ×0,92 sur des blocs égaux, mais ×1,46 (+0,8 ms) sur de minuscules blocs. Si ton programme ne fait que de minuscules LAUNCH, `KUC_PLANNING=static` redonne l'ancien comportement. Les résultats sont identiques ; seul le temps peut changer, surtout quand les blocs ne coûtent pas tous pareil (fractale).
+
+Exemple : `exemples/kuc_de_linterieur.py` mesure les deux et écrit une vidéo. Le gain dépend de ton téléphone : mesure, ne suppose pas.
+
+## 6undecies. Le type COMPLEX (v2.35.0)
+
+Dans un KERNEL, `COMPLEX` donne de vrais nombres complexes :
+
+```
+KERNEL mandel(INT[] iter, COMPLEX[] c, INT n, INT maxi)
+    i = blockIdx * blockDim + threadIdx
+    IF i < n
+        z = COMPLEX(0.0, 0.0)
+        k = 0
+        WHILE k < maxi AND ABS(z) < 2.0
+            z = z * z + c[i]
+            k = k + 1
+        END
+        iter[i] = k
+    END
+END
+```
+
+- **Tableau** `COMPLEX[] c` : une liste de paires entrelacées `[re0, im0, re1, im1, …]` ; pour n complexes on crée `ZEROS(2 * n)`. `c[i]` est le complexe numéro i.
+- **Écrire un complexe** : `COMPLEX(partie_réelle, partie_imaginaire)`.
+- **Calculer** : `+ - * /`, `-z`, `==`, `!=` ; un nombre réel se mélange à un complexe. `RE(z)`, `IM(z)`, `CONJ(z)`, `ABS(z)` (le module).
+- **Comment ça marche** : KuC réécrit le kernel avec deux FLOAT par complexe avant l'émulateur, le C et l'OpenCL ; ils donnent donc les mêmes résultats.
+- **Pas encore** : COMPLEX dans une FUNC, un SHARED, un ATOMIC, un PRINT ou le programme principal ; en paramètre seul (passe deux FLOAT). Dans une IF / WHILE, écris d'abord le calcul dans une variable (`w = a * b`) puis `ABS(w) < 1.0`.
+- Les messages d'erreur d'indice citent les cases à plat : `c[i]` hors limites est signalé aux cases `2i` et `2i+1`.
+
+## 6duodecies. TOUCHE() et DOIGT() (v2.36.0)
+
+Dans le **programme principal** (jamais dans un KERNEL) :
+
+```
+t = TOUCHE()          # rend TOUT DE SUITE : le code de la touche, ou 0 s'il n'y en a pas
+IF t == 97
+    PRINT "tu as appuye sur a"
+END
+```
+
+- Codes : `'a'` = 97, Entrée = 10, Échap = 27 ; flèches : haut 1001, bas 1002, droite 1003, gauche 1004.
+- Mets un `SLEEP(0.05)` dans ta boucle pour ne pas tourner à vide. Essai : `python essai_touche.py`.
+- Si le terminal ne laisse pas lire une touche seule, KuC attend que tu appuies sur Entrée après chaque touche ; `essai_touche.py` te dit quel mode est utilisé.
+- `DOIGT()`, `DOIGT_X()`, `DOIGT_Y()` : le doigt sur l'écran, **fourni par ton programme Python** (pygame...) avec `kuc.doigt(x, y)` ; seul, un `.kuc` de terminal n'a pas de fenêtre : ces fonctions rendent 0.
+- Tests et rejeu : `kuc.fournir_touches("abc")`.
+
 ## 7. Lire une erreur
 
 ```
@@ -656,6 +719,15 @@ signalée **à la ligne de la FUNC**. Beaucoup d'erreurs de type sont détectée
 Erreurs fréquentes : oublier `END` (« on attendait 'END' » : tout `KERNEL`, `FUNC`, `IF`, `WHILE` se ferme),
 `INT` donné là où `FLOAT` est attendu dans un tableau (écris `2.0` et non `2`).
 
+Quand un nom est mal écrit (variable, fonction, kernel, bibliothèque, mot du langage), KuC propose le plus proche :
+`variable inconnue 'totl'. Tu voulais peut-etre 'total' ?`. Si la fonction existe dans une bibliothèque que tu n'as pas
+importée, il dit laquelle : `Ajoute  IMPORT maths  en haut du programme`.
+
+**Une boucle qui s'arrête trop tôt (v2.34.5).** Un `WHILE` est arrêté après 1 000 000 de tours (garde-fou contre les boucles infinies :
+« boucle infinie probable »). Si ta boucle est voulue (long calcul), monte la limite : `python kuc.py prog.kuc --tours-max=50000000`,
+ou la variable d'environnement `KUC_TOURS_MAX=50000000`, ou `Session(source, tours_max=50000000)` / `kuc.executer(source, tours_max=...)`.
+`0` = aucune limite.
+
 ## 8. Depuis Python (kuc_api.py)
 
 ```python
@@ -664,6 +736,43 @@ kuc_api.add([1, 2, 3], [10, 20, 30])     # [11, 22, 33]
 kuc_api.somme([1.5, 2.5])                # 4.0
 kuc_api.info()                           # modules, kernels et FUNC disponibles
 ```
+
+## 8bis. Appeler un programme plusieurs fois : `kuc.Session` (v2.39)
+
+Pour un jeu ou une simulation qui recalcule à chaque image, `executer()` relit et recompile tout à chaque appel. Avec une **session**, le programme est chargé **une seule fois** :
+
+```python
+import kuc
+s = kuc.Session("""
+KERNEL double(INT[] v, INT n)
+    i = threadIdx.x
+    IF i < n
+        v[i] = v[i] * 2
+    END
+END
+total = 0
+LAUNCH double <<<1, 8>>> (v, 8)
+FOR i = 0 UNTIL 8
+    total = total + v[i]
+END
+""")
+s.definir("v", [1, 2, 3, 4, 5, 6, 7, 8])
+print(s.appeler()["total"])         # 72
+print(s.appeler()["total"])         # 144 : v a encore été doublé (les variables restent d'un appel à l'autre)
+print(s.appeler(v=[1] * 8)["total"])  # 16 : on remplace v par de nouvelles valeurs
+```
+
+* `s.appeler(nom=valeur, ...)` écrit les entrées, rejoue le programme principal et rend le dictionnaire des variables.
+* `s.definir(nom, valeur)` et `s.lire(nom)` écrivent et lisent une variable (entier, flottant, texte ou liste ; une liste est **partagée**, pas copiée, comme `b = a`).
+* Les `KERNEL`, `FUNC` et `IMPORT` sont enregistrés à la création ; ce qui se trouve dans le programme principal est rejoué à chaque `appeler()` : mets-y seulement ce qui doit changer à chaque image.
+* Mêmes résultats et mêmes erreurs que `executer()`. Options : `kuc.Session(source, mode_c=True)`, etc. `s.fermer()` libère les fichiers temporaires du mode C.
+
+**Attention : `Session` ne cherche pas les courses par défaut (v2.34.19).** La commande `python kuc.py prog.kuc` a le détecteur de courses **allumé** ; `kuc.Session` l'a **éteint** (un jeu n'en a pas besoin, et il coûte environ ×1,6). Un kernel fautif comme `total[0] = total[0] + 1` donne donc un résultat sans rien dire dans une `Session`. Pour **vérifier** un programme :
+
+* `kuc.SessionSure(source, mode_c=False)` : comme `Session`, mais avec le détecteur allumé en émulateur (`courses=False` pour le couper quand même). En mode C, rien ne change : le détecteur est propre à l'émulateur.
+* `ok, rapport = kuc.comparer(source, dict(sortie=[0] * 1000, n=1000))` : lance le programme dans l'émulateur (détecteur allumé) **et** en C, puis compare. `ok = False` s'il y a une course, une erreur, une différence, ou si le C a dû retomber sur l'émulateur (le rapport le dit au lieu de comparer l'émulateur à lui-même). `tolerance=1e-4` pour les décimaux, `sorties=['total']` pour ne comparer que certaines variables.
+
+**Gros tableaux, appels répétés : `s.garder("y", "x")`.** En mode C, chaque `appeler()` renvoie les tableaux vers le programme C, et c'est ce transfert qui coûte, pas le calcul. `garder()` les laisse dans le C d'un appel à l'autre. Mesure (saxpy sur 1 million de cases, un appel sur un PC) : 0,128 s sans `garder`, 0,016 s avec. Les listes de `appeler()` peuvent alors être en retard : lis-les avec `s.lire(nom)` quand tu en as besoin.
 
 ## 9. Limites actuelles
 
@@ -678,3 +787,12 @@ KuC est publié sous licence **Apache-2.0** (fichier `LICENSE`). Dans le dépôt
 - Tests : `python tests/test_kuc.py` (ou `python test_kuc.py` si tu mets tout dans un seul dossier : les deux marchent).
 - Outils : `python tools/fuzz_c.py 300 10`, `python tools/bench_gpu.py court`, `python tools/valider_opencl_reel.py court`.
 - Pour contribuer : `CONTRIBUTING.md`. Pour comprendre le découpage : `docs/ARCHITECTURE.md`. Pour l'historique : `CHANGELOG.md`. Pour débuter : `docs/TUTORIEL.md`, `docs/TUTORIEL_2.md` (les outils avancés par des problèmes concrets), `docs/BIBLIOTHEQUE.md` (le mode d'emploi des `IMPORT`) et `docs/GLOSSAIRE.md`.
+
+
+## Les outils pour développer (v2.34.20)
+
+- `python kuc.py prog.kuc --pas-a-pas=2 --point=7` : exécute pas à pas le thread 2 du premier kernel lancé. À l'invite `pas>` : Entrée (ou `n`) ligne suivante, `v` variables, `p expr` valeur d'une expression, `b 9` / `d 9` point d'arrêt, `l` liste, `c` continuer, `q` arrêter le pas-à-pas, `h` aide. Il suit un thread dans l'émulateur, pas le programme hôte.
+- `python kuc.py prog.kuc --verifier` : signale les soupçons (code 0 = rien, 1 = à regarder). Le détecteur de courses à l'exécution reste l'arbitre.
+- `python kuc.py prog.kuc --formater` (affiche) ou `--formater-ecrire` (réécrit, copie dans `prog.kuc.avant`) : réindente seulement.
+- `python kuc.py --tester-bibliotheque [module ...] [--essais=N] [--graine=S]` : compare l'émulateur et le C sur la bibliothèque avec des entrées aléatoires reproductibles ; un écart est montré avec un cas réduit (code 1). Demande gcc ou clang.
+- `python kuc.py --console` : tape du KuC ligne par ligne ; `:vars :kernels :effacer :charger f :aide :quitter`.

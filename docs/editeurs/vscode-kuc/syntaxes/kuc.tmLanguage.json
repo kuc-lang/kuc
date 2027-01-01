@@ -95,7 +95,7 @@
     },
     "types": {
       "name": "storage.type.kuc",
-      "match": "\\b(FLOAT32|INT32|UINT8|FLOAT|INT)\\b"
+      "match": "\\b(FLOAT32|COMPLEX|INT32|UINT8|FLOAT|INT)\\b"
     },
     "controle": {
       "name": "keyword.control.kuc",

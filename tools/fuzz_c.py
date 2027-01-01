@@ -5,7 +5,8 @@
 """
 fuzz_c.py -- test "differentiel" : le C genere donne-t-il EXACTEMENT ce que donne l'emulateur ?
 
-Lancer :   python fuzz_c.py [nombre_de_programmes] [graine]      (defaut : 60 programmes, graine 1)
+Lancer :   python fuzz_c.py [nombre_de_programmes] [graine] [mode]      (defaut : 60 programmes, graine 1)
+           mode 'sain' : programmes qui tournent sans erreur (compare de vrais calculs) ; 'limite', 'opencl', 'reel'...
 
 Le script fabrique des kernels types ALEATOIRES (arithmetique, FLOAT, tableaux, IF, WHILE,
 SHARED, SYNC, ATOMIC, erreurs...), les lance avec l'emulateur ET avec le C, et compare tout :
@@ -32,6 +33,7 @@ FLOATS = ['0.0', '1.5', '2.25', '0.1', '3.0', '7.75', '(-0.0)', f'({INF} - {INF}
 FLT_MAX = '340282346638528859811704183484516925440.0'
 F32S = ['0.0', '1.5', '0.1', '16777216.0', '(-0.0)', '3.0', FLT_MAX]
 INTARR, FLTARR = ['a', 'b'], ['f', 'g']
+SAIN = False         # mode 'sain' : pas d'infini, pas de tres grands entiers
 STO_ENT = {'u': 'UINT8', 'k': 'INT32'}      # tableaux de stockage entier (valent INT en calcul)
 
 
@@ -463,18 +465,18 @@ class Gen:
             G = r.choice(["(2, 2)", "(3, 1, 2)", "(1, 3)", "2"])
             B = r.choice(["(2, 2)", "(4, 2)", "(2, 2, 2)", "(3, 1, 2)", "6"])
         N = r.choice([3, 8, 13])
-        ints = [r.choice([0, 1, 2, -3, 7, 100, -100, 9223372036854775807, -9223372036854775808,
-                          4611686018427387904]) if r.random() < 0.3 else r.randint(-9, 9)
+        gros = [] if SAIN else [9223372036854775807, -9223372036854775808, 4611686018427387904]
+        ints = [r.choice([0, 1, 2, -3, 7, 100, -100] + gros) if r.random() < 0.3 else r.randint(-9, 9)
                 for _ in range(N)]
-        flts = [r.choice(FLOATS[:6] + ['(0.0 - 0.0)', '(-0.0)', f'({INF} - {INF})', INF]) if r.random() < 0.4 else f"{r.randint(-50, 50) / 4}"
+        flts = [r.choice(FLOATS[:6] + ['(0.0 - 0.0)', '(-0.0)'] + ([] if SAIN else [f'({INF} - {INF})', INF])) if r.random() < 0.4 else f"{r.randint(-50, 50) / 4}"
                 for _ in range(N)]
         ints2 = [str(r.randint(-5, 20)) for _ in range(N)]
         flts2 = [f"{r.randint(-9, 9) / 2}" for _ in range(N)]
         us = [str(r.choice([0, 1, 127, 128, 254, 255]) if r.random() < 0.3 else r.randint(0, 255))
               for _ in range(N)]
-        ks = [r.choice(['2147483647', '(-2147483647 - 1)', '0', '65536', '(-1)']) if r.random() < 0.3
+        ks = [r.choice((['0', '65536', '(-1)'] if SAIN else ['2147483647', '(-2147483647 - 1)', '0', '65536', '(-1)'])) if r.random() < 0.3
               else str(r.randint(-9, 9)) for _ in range(N)]
-        hs = [r.choice(F32S + ['0.30000000000000004', '(-16777217.0)', f'({INF} - {INF})', INF])
+        hs = [r.choice(F32S + ([] if SAIN else ['0.30000000000000004', '(-16777217.0)', f'({INF} - {INF})', INF]))
               if r.random() < 0.4 else f"{r.randint(-50, 50) / 4}" for _ in range(N)]
         ent = lambda v: ('(-9223372036854775807 - 1)' if v == -9223372036854775808 else (f"({v})" if v < 0 else str(v)))
         src = [*defs_fn, "KERNEL k(INT[] a, INT[] b, FLOAT[] f, FLOAT[] g, UINT8[] u, INT32[] k, FLOAT32[] h, INT n, FLOAT x, FLOAT32 y)", *self.lignes, "END", "",
@@ -773,6 +775,12 @@ def main_reel(n, graine, gen=None):
     return 1 if st['diverge'] else 0
 
 
+class GenSain(Gen):
+    def __init__(self, rnd):
+        super().__init__(rnd)
+        self.sûr = 1.0
+
+
 def main(argv):
     n = int(argv[0]) if argv else 60
     graine = int(argv[1]) if len(argv) > 1 else 1
@@ -785,7 +793,17 @@ def main(argv):
         return main_opencl(n, graine, GenLimite)
     if mode == 'reel-limite':
         return main_reel(n, graine, GenLimite)
-    Generateur = GenLimite if mode == 'limite' else Gen
+    if mode == 'sain':
+        # v2.34.15 : programmes qui TOURNENT (indices, diviseurs et racines sans danger, constantes petites) :
+        # on compare alors de vrais calculs, pas seulement des messages d'erreur identiques
+        global BIG, FLOATS, F32S, SAIN
+        SAIN = True
+        BIG = ['255', '1000', '46341', '65536']
+        FLOATS = ['0.0', '1.5', '2.25', '0.1', '3.0', '7.75', '(-0.0)']
+        F32S = ['0.0', '1.5', '0.1', '1024.0', '(-0.0)', '3.0']
+        Generateur = GenSain
+    else:
+        Generateur = GenLimite if mode == 'limite' else Gen
     rnd = random.Random(graine)
     stats = dict(ok=0, erreur_meme=0, repli=0, type=0)
     t0 = time.time()
