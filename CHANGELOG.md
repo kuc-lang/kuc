@@ -3,6 +3,10 @@
 Les décisions et les mesures de chaque version sont consignées par l'auteur dans un Document Maître (DM) ; les points importants sont repris ici.
 Les versions 1 à 2.21 s'appelaient `mini_cuda.py` (API : `kuda.py`, extension `.kuda`) ; le projet s'appelle KuC depuis la 2.22.
 
+## 2.39.1 — le film du TP 7 marche aussi sans PIL
+
+- Le film du TP 7 ouvrait la vidéo avec la qualité JPEG 75, qui demande la bibliothèque PIL : sur une machine sans PIL (comme celle des tests automatiques de GitHub), il s'arrêtait avec « la qualité JPEG demande PIL ». Il laisse maintenant KuC choisir (JPEG si PIL est là, images brutes sinon). Aucun changement du langage.
+
 ## 2.39 — quinze jours de travail réunis (2.33.1 à 2.38.8)
 
 Les versions 2.33.1 à 2.38.8 n'ont jamais été publiées à part : elles sont toutes réunies dans cette version, d'où le saut de numéro. Le détail de chaque étape est conservé plus bas, avec l'entrée « fait partie de la 2.39 ». En résumé :

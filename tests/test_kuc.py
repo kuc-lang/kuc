@@ -373,7 +373,7 @@ def cli_demos_et_options():
         assert mc.main([]) == 0
         assert mc.main(['--bidon']) == 2
         assert mc.main(['--version']) == 0
-    assert mc.VERSION == "2.39"
+    assert mc.VERSION == "2.39.1"
 
 
 # ----------------------------------------------------------------------
@@ -1485,7 +1485,7 @@ def trace_blocs_et_planning_2_34_24():
 
 @test
 def version_et_options_2_5():
-    assert mc.VERSION == "2.39"
+    assert mc.VERSION == "2.39.1"
     for o in ('--c', '--omp', '--comparer', '--ecrire-c', '--temps'):
         assert o in mc.OPTIONS_CONNUES, o
     assert len(mc.DEMOS) == 38
@@ -2875,7 +2875,7 @@ def opencl_ecrire_fichiers_et_cli():
                 assert mc.main(['--ecrire-opencl', 'p.kuc']) == 0
             assert "opencl/somme_carres.cl" in tampon.getvalue().replace('\\', '/'), tampon.getvalue()
             texte = open(os.path.join('opencl', 'somme_carres.cl')).read()
-            assert texte.startswith("/* Genere par kuc 2.39") and "__kernel void somme_carres(" in texte
+            assert texte.startswith("/* Genere par kuc 2.39.1") and "__kernel void somme_carres(" in texte
             assert "f_somme_i_l(" in texte and "atom_add(" in texte
             r = _clang_cl(texte)
             assert r in (None, ''), r

@@ -27,6 +27,7 @@ POUR APPRENDRE (dans le dossier docs/ du depot)
     TUTORIEL.md (10 minutes), TUTORIEL_2.md (ATOMIC, SYNC, SHARED, warps, grilles 2D), BIBLIOTHEQUE.md (les IMPORT),
     GLOSSAIRE.md (chaque mot), GUIDE_KUC.md (tout le langage)
 
+NOUVEAUTES v2.39.1 (correction : le film du TP 7 demandait la qualite JPEG 75, donc plantait sur une machine sans PIL (comme celle des tests GitHub) ; il laisse maintenant KuC choisir : JPEG si PIL est la, images brutes sinon).
 NOUVEAUTES v2.39 (quinze jours de travail reunis : de la 2.33.1 a la 2.38.8, jamais publiees a part) : le langage ecrit du son et des VIDEOS, a le type COMPLEX, TOUCHE() et DOIGT() ; 19 modules et 159 outils, chacun avec son aide (python kuc.py --bibliotheque tri_i ; python kuc.py --aide ABS) ; un moteur plus rapide (tableaux gardes entre les LAUNCH, vrais atomiques, repartition auto) ; sept TP guides (docs/TP.md) ; et de nouveaux outils pour developper. Le detail de chaque etape est plus bas.
 NOUVEAUTES v2.38.8 (fait partie de la 2.39) : la ligne [LAUNCH ...] d'un LAUNCH en 2D/3D est plus claire : [LAUNCH cube] grille 1 = 1 bloc(s) ; chaque bloc 2x2x2 = 8 thread(s) ; total : 8 threads (le 'x' entre deux nombres voulait dire fois, et dans 2x2x2 il separe les dimensions).
 NOUVEAUTES v2.38.7 (fait partie de la 2.39) : IMPORT maths gagne ppcm(a, b) (le pgcd existait deja) ; l'aide de rand_graine dit que la graine est un nombre quelconque (42, 7, 2026 : une annee n'a rien de special).
@@ -698,7 +699,7 @@ def _fermer_serveurs():
 atexit.register(_fermer_serveurs)
 from pprint import pprint
 
-VERSION = "2.39"
+VERSION = "2.39.1"
 PRAGMAS_CONNUS = ('unsafe',)
 ATOMIQUES = ('ATOMIC_ADD', 'ATOMIC_MIN', 'ATOMIC_MAX')
 # Fonctions de warp : x = WARP_SUM(v). Nom -> nombre d'arguments. Une operation de warp est une

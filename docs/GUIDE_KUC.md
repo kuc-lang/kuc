@@ -1,4 +1,4 @@
-# GUIDE KuC (v2.39) — les commandes et comment s'en servir
+# GUIDE KuC (v2.39.1) — les commandes et comment s'en servir
 
 > **KuC** = *Kernel Unified Compiler*. Jusqu'à la v2.21 le projet s'appelait « mini_cuda » (fichier `mini_cuda.py`, API `kuda.py`, programmes `.kuda`). Il s'appelle maintenant **KuC** : `kuc.py`, `kuc_api.py`, programmes `.kuc`. Les anciens `mini_cuda.py` et `kuda.py` sont de petits fichiers qui redirigent vers les nouveaux ; toute extension de programme reste acceptée.
 

@@ -55,7 +55,7 @@ python kuc.py --aide                 # les commandes (aussi --help, -h) ; --nouv
 
 Il faut Python 3.11+ (testé sur 3.11, 3.12, 3.13) ; `gcc` est optionnel (pour `--c`), une bibliothèque OpenCL aussi (pour `--opencl-reel`). **Aucune dépendance.** Pour avoir la commande `kuc` partout : `pip install kuc` (puis `kuc --version`, `kuc exemples/addition.kuc`) ; sinon, un seul fichier : `kuc.py`.
 
-## Ce qui marche aujourd'hui (v2.39)
+## Ce qui marche aujourd'hui (v2.39.1)
 
 | Domaine | État |
 |---|---|

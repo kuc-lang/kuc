@@ -436,7 +436,7 @@ LAUNCH musique <<<(NECH + 255) / 256, 256>>> (son, NECH, TAUX, gamme)
 A = ZEROS(NPIX)
 B = ZEROS(NPIX)
 SORTIE = ZEROS(NPIX)
-OUVRIR_VIDEO("film.avi", W, H, FPS, 3, 75)
+OUVRIR_VIDEO("film.avi", W, H, FPS, 3)
 FOR im = 0 UNTIL IMAGES
     scene = im / PAR_SCENE
     local = im - scene * PAR_SCENE
@@ -547,7 +547,7 @@ Tu as écrit, avec un seul langage, un film complet : des images calculées en p
 
 Pour aller plus loin :
 
-- [BIBLIOTHEQUE.md](BIBLIOTHEQUE.md) : tous les outils (159) : cherche-y de nouvelles idées de scènes ;
+- [BIBLIOTHEQUE.md](BIBLIOTHEQUE.md) : tous les outils (158) : cherche-y de nouvelles idées de scènes ;
 - [GUIDE_KUC.md](GUIDE_KUC.md) : le langage en détail ;
 - [TUTORIEL_5.md](TUTORIEL_5.md) : l'analyse du son (FFT).
 
